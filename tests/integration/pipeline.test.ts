@@ -366,6 +366,57 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     }
   });
 
+  describe('pre-start PR head check', () => {
+    async function runPr(prNumber: number, setup: (github: FakeGitHubApi) => void, afterEnqueue?: (github: FakeGitHubApi) => void) {
+      const github = new FakeGitHubApi();
+      github.prHeadSha = repo.headSha;
+      github.prBaseSha = repo.baseSha;
+      setup(github);
+      const directory = mkdtempSync(path.join(tmpdir(), 'swear-precheck-'));
+      const workspaceDir = path.join(directory, 'ws');
+      const config = FakeGitHubApi.config({ binary: MOCK_OCR, workspaceDir, cloneTemplate: `file://${repo.bareDir}` });
+      const harness = createHarness(config, github);
+      try {
+        const event = prEventPayload({ number: prNumber });
+        event.pull_request = { ...(event.pull_request as Record<string, unknown>), number: prNumber, head: { sha: repo.headSha, ref: 'feature' }, base: { sha: repo.baseSha, ref: 'main' } };
+        (event.repository as Record<string, unknown>).private = true;
+        await harness.scheduler.handleEvent('pull_request', event);
+        afterEnqueue?.(github);
+        await waitFor(() => ['cancelled', 'completed', 'failed'].includes(harness.db.getLatestJob('test-owner', 'demo', prNumber)?.status ?? ''), 30_000);
+        const job = harness.db.getLatestJob('test-owner', 'demo', prNumber)!;
+        return { job, run: harness.db.getRun(job.review_run_id!)!, github };
+      } finally {
+        harness.cleanup();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+
+    it('skips the review without checkout or OCR when the head changed while queued', async () => {
+      // Set the new head synchronously after enqueue, before the worker's first poll.
+      const { job, run, github } = await runPr(301, () => undefined, (gh) => { gh.prHeadSha = 'c'.repeat(40); });
+      expect(job.status).toBe('cancelled');
+      expect(run.status).toBe('stale');
+      expect(run.error_message).toBe('head sha changed before review started');
+      expect(github.callsTo('pulls.createReview')).toHaveLength(0);
+      expect(github.callsTo('pulls.get')).toHaveLength(2); // scheduler revalidation + pre-start check only (no publisher call)
+      expect(github.callsTo('issues.createComment').some((c) => String(c.params.body).includes('before this review started'))).toBe(true);
+    });
+
+    it('reviews normally when the head is unchanged', async () => {
+      const { job, run, github } = await runPr(302, () => undefined);
+      expect(job.status).toBe('completed');
+      expect(run.status).toBe('completed');
+      expect(github.callsTo('pulls.get')).toHaveLength(3); // scheduler + pre-start + publisher
+    });
+
+    it('fails open and reviews when the pre-start head check errors', async () => {
+      // 1st call: scheduler revalidation, 2nd: pre-start check; publisher succeeds.
+      const { job, run } = await runPr(303, (gh) => { gh.pullsGetFailures = 2; });
+      expect(job.status).toBe('completed');
+      expect(run.status).toBe('completed');
+    });
+  });
+
   it('Test H: stale head → results discarded, check cancelled, no comments', async () => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
