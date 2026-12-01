@@ -399,6 +399,7 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       expect(run.error_message).toBe('head sha changed before review started');
       expect(github.callsTo('pulls.createReview')).toHaveLength(0);
       expect(github.callsTo('pulls.get')).toHaveLength(2); // scheduler revalidation + pre-start check only (no publisher call)
+      expect(github.callsTo('issues.createComment').some((c) => String(c.params.body).includes('before this review started'))).toBe(true);
     });
 
     it('reviews normally when the head is unchanged', async () => {

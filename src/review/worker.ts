@@ -141,11 +141,11 @@ export class Worker {
       try {
         currentHead = (await octokit.rest.pulls.get({ owner: job.repo_owner, repo: job.repo_name, pull_number: job.pr_number })).data.head.sha;
       } catch (err) {
-        log.warn({ err: (err as Error).message }, 'pre-start head check failed; reviewing anyway');
+        log.warn({ err: err instanceof Error ? err.message : String(err) }, 'pre-start head check failed; reviewing anyway');
       }
       if (currentHead && currentHead !== job.head_sha) {
         log.info({ currentHead: currentHead.slice(0, 7) }, 'head changed while queued; skipping review');
-        await this.markStale(job, runId, checkRunId, log, 'head sha changed before review started');
+        await this.markStale(job, runId, checkRunId, log, 'head sha changed before review started', 'started');
         return;
       }
       log.info({ runId }, 'review job started');
@@ -419,7 +419,7 @@ export class Worker {
     log.info({ reason, duration }, 'review job cancelled');
   }
 
-  private async markStale(job: JobRecord, runId: number | null, checkRunId: number | null, log: Logger, reason = 'head sha changed before publication'): Promise<void> {
+  private async markStale(job: JobRecord, runId: number | null, checkRunId: number | null, log: Logger, reason = 'head sha changed before publication', before: 'started' | 'finished' = 'finished'): Promise<void> {
     if (runId != null) this.ctx.db.completeRun(runId, 'stale', 0, reason);
     if (checkRunId != null) {
       try {
@@ -429,13 +429,13 @@ export class Worker {
           repo: job.repo_name,
           checkRunId,
           conclusion: 'cancelled',
-          output: { title: 'Swear Review superseded', summary: 'A newer commit was pushed; this review result was discarded.' },
+          output: { title: 'Swear Review superseded', summary: before === 'started' ? 'A newer commit was pushed; this queued review was skipped.' : 'A newer commit was pushed; this review result was discarded.' },
         });
         await upsertStickySummary(octokit, log, {
           owner: job.repo_owner,
           repo: job.repo_name,
           prNumber: job.pr_number,
-          body: `Mode: ${job.mode === 'full' ? 'Full PR' : 'Incremental'}\nCommit: ${job.head_sha.slice(0, 7)}\n\nStatus: ❌ Superseded — a newer commit was pushed before this review finished.`,
+          body: `Mode: ${job.mode === 'full' ? 'Full PR' : 'Incremental'}\nCommit: ${job.head_sha.slice(0, 7)}\n\nStatus: ❌ Superseded — a newer commit was pushed before this review ${before}.`,
         }).catch(() => undefined);
       } catch {
         /* best-effort */
