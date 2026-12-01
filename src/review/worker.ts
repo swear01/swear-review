@@ -133,6 +133,21 @@ export class Worker {
         checkRunId,
       });
       this.ctx.db.setJobStatus(job.id, 'running', { reviewRunId: runId });
+
+      // A queued job can wait a long time; skip it before checkout/OCR if the PR
+      // moved on. Fail open: if GitHub is unreachable, review anyway (the
+      // publisher re-checks before publishing).
+      let currentHead: string | undefined;
+      try {
+        currentHead = (await octokit.rest.pulls.get({ owner: job.repo_owner, repo: job.repo_name, pull_number: job.pr_number })).data.head.sha;
+      } catch (err) {
+        log.warn({ err: (err as Error).message }, 'pre-start head check failed; reviewing anyway');
+      }
+      if (currentHead && currentHead !== job.head_sha) {
+        log.info({ currentHead: currentHead.slice(0, 7) }, 'head changed while queued; skipping review');
+        await this.markStale(job, runId, checkRunId, log, 'head sha changed before review started');
+        return;
+      }
       log.info({ runId }, 'review job started');
 
       throwIfAborted(ac.signal);
@@ -404,8 +419,8 @@ export class Worker {
     log.info({ reason, duration }, 'review job cancelled');
   }
 
-  private async markStale(job: JobRecord, runId: number | null, checkRunId: number | null, log: Logger): Promise<void> {
-    if (runId != null) this.ctx.db.completeRun(runId, 'stale', 0, 'head sha changed before publication');
+  private async markStale(job: JobRecord, runId: number | null, checkRunId: number | null, log: Logger, reason = 'head sha changed before publication'): Promise<void> {
+    if (runId != null) this.ctx.db.completeRun(runId, 'stale', 0, reason);
     if (checkRunId != null) {
       try {
         const octokit = await this.ctx.github.getOctokit(job.installation_id);

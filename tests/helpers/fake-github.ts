@@ -33,6 +33,8 @@ export class FakeGitHubApi implements GitHubApi {
   compareStatus = 'ahead';
   /** if set, pulls.get throws */
   pullsGetError: Error | null = null;
+  /** pulls.get throws for this many upcoming calls */
+  pullsGetFailures = 0;
   /** if set, createReview throws */
   createReviewError: Error | null = null;
   /** mimic real GitHub: createReview response omits the comments array */
@@ -88,6 +90,10 @@ export class FakeGitHubApi implements GitHubApi {
         pulls: {
           get: fakeEndpoint('pulls.get', (n, p) => self.record(n, p), () => {
             if (self.pullsGetError) throw self.pullsGetError;
+            if (self.pullsGetFailures > 0) {
+              self.pullsGetFailures--;
+              throw new Error('temporary GitHub outage');
+            }
             return {
               data: {
                 head: { sha: self.prHeadSha, ref: 'feature' },
