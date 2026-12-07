@@ -12,6 +12,8 @@ describe('parseConfig', () => {
     expect(c.ocr.effort).toBeUndefined();
     expect(parseConfig('ocr:\n  effort: low').ocr.effort).toBe('low');
     expect(() => parseConfig('ocr:\n  effort: max')).toThrow();
+    expect(() => parseConfig('ocr:\n  effort: high')).toThrow(/per-task deadline/);
+    expect(parseConfig('ocr:\n  effort: high\n  hard_timeout_minutes: 60').ocr.effort).toBe('high');
     expect(c.ocr.concurrency).toBe(16);
     expect(c.llm.model).toBe('deepseek-v4-flash');
     expect(c.llm.url).toBe('https://opencode.ai/zen/go/v1/chat/completions');

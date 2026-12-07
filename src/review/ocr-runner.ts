@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type { OcrEffort } from '../config/schema.js';
 import type { Logger } from '../util/logger.js';
 import { prepareOcrRules } from './ocr-rules.js';
 
@@ -19,7 +20,7 @@ export interface OcrRunInput {
   headSha: string;
   concurrency: number;
   timeoutMinutes: number;
-  effort?: 'low' | 'medium' | 'high';
+  effort?: OcrEffort;
   hardTimeoutMinutes: number;
   binary: string;
   repoDir: string;

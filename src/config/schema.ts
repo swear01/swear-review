@@ -93,6 +93,10 @@ const ReviewConfigSchema = z
   })
   .default({ auto: true, default_mode: 'full', review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } });
 
+/** `ocr review --effort` presets and their review rounds. */
+const OCR_EFFORT_ROUNDS = { low: 1, medium: 2, high: 3 } as const;
+export type OcrEffort = keyof typeof OCR_EFFORT_ROUNDS;
+
 const OcrConfigSchema = z
   .object({
     /** Pinned OCR release. Do not change without contract tests. */
@@ -105,16 +109,19 @@ const OcrConfigSchema = z
     tools_file: z.never({ error: 'ocr.tools_file was removed: OCR 1.13.8+ no longer supports --tools; delete the key' }).optional(),
     /** Per-task timeout in minutes passed to `ocr review --timeout`. */
     timeout_minutes: z.number().int().min(1).default(15),
-    /**
-     * Passed to `ocr review --effort` (1/2/3 review rounds); unset = OCR default (medium).
-     * OCR's per-task deadline is `timeout_minutes` x rounds, so keep that product
-     * under `hard_timeout_minutes`.
-     */
+    /** Passed to `ocr review --effort`; unset = OCR default (medium). */
     effort: z.enum(['low', 'medium', 'high']).optional(),
     /** Overall process kill timeout in minutes (guard against hangs). */
     hard_timeout_minutes: z.number().int().min(1).default(45),
     /** Extra env vars passed to the OCR process (no secrets here). */
     extra_env: z.record(z.string(), z.string()).default({}),
+  })
+  .superRefine((ocr, ctx) => {
+    // OCR's per-task deadline is --timeout x review rounds; at or past the hard kill, the whole job dies instead.
+    const deadline = ocr.timeout_minutes * OCR_EFFORT_ROUNDS[ocr.effort ?? 'medium'];
+    if (deadline >= ocr.hard_timeout_minutes) {
+      ctx.addIssue({ code: 'custom', path: ['hard_timeout_minutes'], message: `hard_timeout_minutes must exceed OCR's per-task deadline (timeout_minutes x review rounds = ${deadline})` });
+    }
   })
   .default({ version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} });
 
