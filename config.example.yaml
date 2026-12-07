@@ -29,6 +29,10 @@ ocr:
   binary: "ocr"
   # Per-file task timeout passed to `ocr review --timeout`
   timeout_minutes: 15
+  # Review rounds: low | medium | high = 1 | 2 | 3 (unset = OCR default, medium).
+  # OCR's real per-task deadline is timeout_minutes x rounds and must stay under
+  # hard_timeout_minutes. For one round with a 30-minute deadline: effort low + timeout 30.
+  # effort: medium
   # Hard kill after this many minutes (guard against hangs)
   hard_timeout_minutes: 45
   # Extra env vars for the OCR process (no secrets here)

@@ -42,7 +42,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), config: JSON.parse(rea
       mkdirSync(repoDir, { recursive: true });
       const result = await runOcr({
         baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), concurrency: 2,
-        timeoutMinutes: 15, hardTimeoutMinutes: 1, binary, repoDir,
+        timeoutMinutes: 15, hardTimeoutMinutes: 1, binary, repoDir, effort: 'low',
         homeDir: path.join(job, 'ocr-home'), chatgpt: { auth_dir: authDir, model: 'test-model' },
         ocrEnv: { OCR_LLM_TOKEN: 'primary-secret', OCR_LLM_EXTRA_HEADERS: 'Private=yes' }, log: createLogger('silent'),
       });
@@ -51,6 +51,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), config: JSON.parse(rea
       expect(output.token).toBeUndefined();
       expect(output.headers).toBeUndefined();
       expect(output.args.slice(-4)).toEqual(['--provider', 'chatgpt', '--model', 'test-model']);
+      expect(output.args.join(' ')).toContain('--timeout 15 --effort low');
       rmSync(job, { recursive: true });
       expect(readFileSync(path.join(authDir, 'accounts.json'), 'utf8')).toBe(String(revision));
     }
