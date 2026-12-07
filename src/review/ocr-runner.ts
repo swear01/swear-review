@@ -19,6 +19,7 @@ export interface OcrRunInput {
   headSha: string;
   concurrency: number;
   timeoutMinutes: number;
+  effort?: 'low' | 'medium' | 'high';
   hardTimeoutMinutes: number;
   binary: string;
   repoDir: string;
@@ -50,6 +51,7 @@ export async function runOcr(input: OcrRunInput): Promise<OcrProcessResult> {
     '--format', 'json',
     '--audience', 'agent',
     '--timeout', String(input.timeoutMinutes),
+    ...(input.effort ? ['--effort', input.effort] : []),
     '--repo', input.repoDir,
     '--rule', rulesFile,
     ...(backgroundFile ? ['--background-file', backgroundFile] : []),

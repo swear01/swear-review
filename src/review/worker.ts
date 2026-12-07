@@ -182,6 +182,7 @@ export class Worker {
         headSha: job.head_sha,
         concurrency: resolved.ocr.concurrency,
         timeoutMinutes: resolved.ocr.timeout_minutes,
+        effort: resolved.ocr.effort,
         hardTimeoutMinutes: resolved.ocr.hard_timeout_minutes,
         binary: this.ctx.config.ocr.binary || 'ocr',
         repoDir: checkout.repoDir,

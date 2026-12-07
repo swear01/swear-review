@@ -105,6 +105,12 @@ const OcrConfigSchema = z
     tools_file: z.never({ error: 'ocr.tools_file was removed: OCR 1.13.8+ no longer supports --tools; delete the key' }).optional(),
     /** Per-task timeout in minutes passed to `ocr review --timeout`. */
     timeout_minutes: z.number().int().min(1).default(15),
+    /**
+     * Passed to `ocr review --effort` (1/2/3 review rounds); unset = OCR default (medium).
+     * OCR's per-task deadline is `timeout_minutes` x rounds, so keep that product
+     * under `hard_timeout_minutes`.
+     */
+    effort: z.enum(['low', 'medium', 'high']).optional(),
     /** Overall process kill timeout in minutes (guard against hangs). */
     hard_timeout_minutes: z.number().int().min(1).default(45),
     /** Extra env vars passed to the OCR process (no secrets here). */

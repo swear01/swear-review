@@ -9,6 +9,9 @@ describe('parseConfig', () => {
     const c = parseConfig('');
     expect(c.ocr.version).toBe('1.13.13');
     expect(c.ocr.timeout_minutes).toBe(15);
+    expect(c.ocr.effort).toBeUndefined();
+    expect(parseConfig('ocr:\n  effort: low').ocr.effort).toBe('low');
+    expect(() => parseConfig('ocr:\n  effort: max')).toThrow();
     expect(c.ocr.concurrency).toBe(16);
     expect(c.llm.model).toBe('deepseek-v4-flash');
     expect(c.llm.url).toBe('https://opencode.ai/zen/go/v1/chat/completions');

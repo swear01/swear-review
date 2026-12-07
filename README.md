@@ -152,7 +152,8 @@ review:
 ocr:
   version: "1.13.13"
   concurrency: 16       # fixed per deployment; no adaptive fallback
-  timeout_minutes: 15
+  timeout_minutes: 15   # per-task deadline is this x review rounds
+  # effort: medium      # low | medium | high = 1 | 2 | 3 review rounds
   hard_timeout_minutes: 45
 
 publication:
