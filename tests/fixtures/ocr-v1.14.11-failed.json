@@ -1,0 +1,179 @@
+{
+  "status": "failed",
+  "llm": {
+    "model": "deepseek-flash"
+  },
+  "message": "Review failed: 0 finding(s); 3 of 3 selected item(s) failed.",
+  "summary": {
+    "files_reviewed": 3,
+    "comments": 0,
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "elapsed": "13s"
+  },
+  "tool_calls": {
+    "total": 0,
+    "by_tool": {},
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": null,
+  "groups": [
+    {
+      "label": "small change set",
+      "files": [
+        "alpha/main.go",
+        "beta/main.go",
+        "gamma/main.go"
+      ]
+    }
+  ],
+  "session_id": "59b3409e-3330-49c0-8a01-5397c5670657",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "59b3409e-3330-49c0-8a01-5397c5670657",
+    "operation": "review",
+    "terminal_state": "failed",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "HEAD~1",
+      "requested_head": "HEAD",
+      "resolved_base": "a4aea0c2402620147976d991656bb65a49789c25",
+      "resolved_head": "f101f00e188cd68a3fe431c0bbfeaa4ac3f24670",
+      "exact_range": "a4aea0c2402620147976d991656bb65a49789c25..f101f00e188cd68a3fe431c0bbfeaa4ac3f24670",
+      "source_artifact_sha256": "cb069f5b63980a215d6a6bc1e27af7cadf39994f870c7de252aa110e9301cb4f"
+    },
+    "execution": {
+      "ocr_version": "v1.14.11",
+      "model": "deepseek-flash",
+      "configured_concurrency": 1,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "77361ee3e7a3ab0b4ab3b6fbe56c09c7c02e83722fcce12db220c2af88cd9d4e",
+      "runtime_config_sha256": "a26910bc1c505e728a14aefa38babde8e13fe526bc1da8ebc09ab27d6307622d"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "35769706571df0f09ccfb78a01cc6a8dfd466100ac949c96f09f2041b7d6715b"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "b9bb6271b175dc809b5c03ff17dc20737c22ae042850fef9776d891e2b7aed5b"
+        },
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "de94cac9dc31812abf9bb4f8f061aea30c709a6034996e83007c26a0f47e99fe"
+        }
+      ],
+      "completed": [],
+      "reused": [],
+      "failed": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "35769706571df0f09ccfb78a01cc6a8dfd466100ac949c96f09f2041b7d6715b",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "b9bb6271b175dc809b5c03ff17dc20737c22ae042850fef9776d891e2b7aed5b",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        },
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "de94cac9dc31812abf9bb4f8f061aea30c709a6034996e83007c26a0f47e99fe",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        }
+      ],
+      "waived": [],
+      "excluded": []
+    },
+    "elapsed_ms": 13489
+  },
+  "retry_report": {
+    "schema_version": "ocr.llm-retry-report/v1",
+    "total_requests": 1,
+    "retried_requests": 1,
+    "total_retries": 5,
+    "recovered_requests": 0,
+    "failed_requests": 1,
+    "cancelled_requests": 0,
+    "requests": [
+      {
+        "logical_request_id": "a7f2414d0d7fba135c9654e30a362f5226ea3f9066cec9b088cffab9e00503b1",
+        "provider": "",
+        "model": "deepseek-flash",
+        "file_path": "alpha/main.go,beta/main.go,gamma/main.go",
+        "task_type": "main_task",
+        "request_no": 1,
+        "outcome": "failed",
+        "attempts": [
+          {
+            "attempt": 1,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "duration_to_headers_ms": 3
+          },
+          {
+            "attempt": 2,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "observed_backoff_ms": 477,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 3,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "observed_backoff_ms": 954,
+            "duration_to_headers_ms": 1
+          },
+          {
+            "attempt": 4,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "observed_backoff_ms": 1876,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 5,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "observed_backoff_ms": 3191,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 6,
+            "outcome": "error",
+            "error_class": "provider",
+            "failure_phase": "http",
+            "status_code": 500,
+            "observed_backoff_ms": 6881
+          }
+        ]
+      }
+    ]
+  }
+}

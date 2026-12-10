@@ -31,7 +31,7 @@ try {
   const env = { ...process.env, HOME: home, OCR_NO_UPDATE: '1', NO_COLOR: '1' };
   const ocr = (...args) => execFileSync('ocr', args, { cwd: repo, env, encoding: 'utf8', timeout: 120_000, killSignal: 'SIGKILL' });
   const preview = (...extra) => JSON.parse(ocr('review', '--preview', '--format', 'json', '--from', 'HEAD~1', '--to', 'HEAD', '--repo', repo, ...extra));
-  assert.equal(preview().reviewable_count, 1);
+  assert.equal(preview().reviewable_count, 5); // OCR >= 1.14.11 selects CUDA/HIP natively
   const rules = await prepareOcrRules(repo, home);
   const result = preview('--rule', rules);
   assert.equal(result.reviewable_count, 5);

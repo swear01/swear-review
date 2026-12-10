@@ -1,0 +1,160 @@
+{
+  "status": "partial",
+  "llm": {
+    "model": "deepseek-flash"
+  },
+  "message": "Review partially complete: 3 finding(s); 2 of 3 selected item(s) failed.",
+  "summary": {
+    "files_reviewed": 3,
+    "comments": 3,
+    "total_tokens": 369000,
+    "input_tokens": 360000,
+    "output_tokens": 9000,
+    "elapsed": "0s",
+    "budget_exceeded": true
+  },
+  "tool_calls": {
+    "total": 3,
+    "by_tool": {
+      "code_comment": 3
+    },
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": [
+    {
+      "path": "alpha/main.go",
+      "content": "Sanitized finding from OCR v1.14.11.",
+      "suggestion_code": "\tif b == 0 {\n\t\treturn 0\n\t}\n\treturn a / b",
+      "existing_code": "\treturn a / b",
+      "start_line": 604,
+      "end_line": 604,
+      "category": "bug",
+      "severity": "high"
+    },
+    {
+      "path": "alpha/main.go",
+      "content": "Sanitized finding from OCR v1.14.11.",
+      "suggestion_code": "\tif b == 0 {\n\t\treturn 0\n\t}\n\treturn a / b",
+      "existing_code": "\treturn a / b",
+      "start_line": 604,
+      "end_line": 604,
+      "category": "bug",
+      "severity": "high"
+    },
+    {
+      "path": "alpha/main.go",
+      "content": "Sanitized finding from OCR v1.14.11.",
+      "suggestion_code": "\tif b == 0 {\n\t\treturn 0\n\t}\n\treturn a / b",
+      "existing_code": "\treturn a / b",
+      "start_line": 604,
+      "end_line": 604,
+      "category": "bug",
+      "severity": "high"
+    }
+  ],
+  "groups": [
+    {
+      "label": "alpha/main.go",
+      "files": [
+        "alpha/main.go"
+      ]
+    },
+    {
+      "label": "beta/main.go",
+      "files": [
+        "beta/main.go"
+      ]
+    },
+    {
+      "label": "gamma/main.go",
+      "files": [
+        "gamma/main.go"
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "file": "gamma/main.go",
+      "message": "stopped dispatch: used 287000 tokens + group estimate 50684 = projected 337684 exceeds budget 240000",
+      "type": "token_budget_reached"
+    },
+    {
+      "file": "beta/main.go",
+      "message": "reached the aggregate token budget before finishing; the grace round did not complete the task",
+      "type": "review_limit_reached"
+    }
+  ],
+  "session_id": "1bb1a043-3e41-4fe7-b7a0-0509e4e06f11",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "1bb1a043-3e41-4fe7-b7a0-0509e4e06f11",
+    "operation": "review",
+    "terminal_state": "partial",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "HEAD~1",
+      "requested_head": "HEAD",
+      "resolved_base": "18293a03c53c6ce4377a9e0860b5ecb3f01862a6",
+      "resolved_head": "1f5c5dbf615f7ebd99a43931cb1065095b0a1760",
+      "exact_range": "18293a03c53c6ce4377a9e0860b5ecb3f01862a6..1f5c5dbf615f7ebd99a43931cb1065095b0a1760",
+      "source_artifact_sha256": "842d49f8903e2232d038dbb4d45d43daa5781dff3ec56d3728e43dc6b7b50561"
+    },
+    "execution": {
+      "ocr_version": "v1.14.11",
+      "model": "deepseek-flash",
+      "configured_concurrency": 1,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "77361ee3e7a3ab0b4ab3b6fbe56c09c7c02e83722fcce12db220c2af88cd9d4e",
+      "runtime_config_sha256": "574d5c9f924dd36fcf0e455b151972a09d6f361626ff7b2e9498a73f30001047"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "3c45110bb3110a0dd9c092a9bdf1faff5e9f8746bea4ac361f4a2892162df305"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "0b86588ca1a2ebbf5c0ce9046e80b6b09c3edfbbbb8b61a6e83e400ebaa5bbe1"
+        },
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "026d65d511377f5d93b1feb4787711be7355f1b88165a00641f62bcaa80c07d7"
+        }
+      ],
+      "completed": [
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "026d65d511377f5d93b1feb4787711be7355f1b88165a00641f62bcaa80c07d7"
+        }
+      ],
+      "reused": [],
+      "failed": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "3c45110bb3110a0dd9c092a9bdf1faff5e9f8746bea4ac361f4a2892162df305",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "0b86588ca1a2ebbf5c0ce9046e80b6b09c3edfbbbb8b61a6e83e400ebaa5bbe1",
+          "classification": "budget",
+          "reason": "reached the aggregate token budget before finishing"
+        }
+      ],
+      "waived": [],
+      "excluded": []
+    },
+    "elapsed_ms": 129
+  }
+}
