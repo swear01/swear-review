@@ -182,22 +182,8 @@ OCR 1.13.8 removed `ocr review --tools`, so the former no-search tool set
 Protection on very large PRs now relies on OCR's own `file_read` result bounds
 and the token budget, not on removing `code_search`.
 
-Swear Review also enables tracked CUDA (`.cu`, `.cuh`) and HIP (`.hip`) files
-with the GPU review rules from upstream [PR #1768](https://github.com/alibaba/open-code-review/pull/1768),
-pinned at `8555d2853adc3b68e723c0ba9cdc26497b8b5ee2`. OCR 1.14.11 also ships native
-CUDA/HIP support, so these files are selected without the bundled copy and the
-rule text currently appears twice in their prompt.
-The bundled rules and OCR 1.14.11 default exclusions are under Apache 2.0
-(see `config/LICENSE-ocr-tools.txt`). Each job keeps them in its isolated OCR
-HOME; the target repository is not modified. Project includes, excludes and
-matching custom rules keep their precedence. Built-in default path exclusions
-still apply to CUDA/HIP unless a project explicitly includes those paths;
-OCR's `.gitignore`, binary and secret-path protections also remain in effect.
-GPU rules check correctness in the project's build and hardware context;
-they do not execute kernels or replace GPU tests.
-CUDA/HIP paths containing literal braces need a project include matching their
-parent directory; otherwise they fail explicitly because they cannot be
-safely escaped in an include pattern.
+OCR reviews CUDA (`.cu`, `.cuh`) and HIP (`.hip`) files natively with its
+built-in GPU rules. These are static checks; they do not replace GPU tests.
 
 DeepSeek remains the primary model. Optional `llm.chatgpt_fallback` retries the
 same commit range once after OCR reports exhausted HTTP 429 retries and only

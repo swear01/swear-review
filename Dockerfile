@@ -44,8 +44,6 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY config.example.yaml ./config.example.yaml
-COPY config/ocr-cuda-hip.md config/ocr-default-excludes.json ./config/
-COPY config/LICENSE-ocr-tools.txt ./config/LICENSE-ocr-tools.txt
 
 VOLUME ["/data"]
 EXPOSE 3000
