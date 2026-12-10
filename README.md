@@ -48,7 +48,7 @@ checkout → queue → OCR 1.9.x → findings
 | GitHub | `@octokit/app`, `@octokit/webhooks` |
 | HTTP | Fastify |
 | Persistence | SQLite (`node:sqlite`) |
-| Review engine | `@alibaba-group/open-code-review@1.13.13` |
+| Review engine | `@alibaba-group/open-code-review@1.14.11` |
 | Model endpoint | OpenCode Go by default, `deepseek-v4-flash` |
 | Deployment | Docker Compose or a systemd service |
 
@@ -150,7 +150,7 @@ review:
     ready_for_review: true
 
 ocr:
-  version: "1.13.13"
+  version: "1.14.11"
   concurrency: 16       # fixed per deployment; no adaptive fallback
   timeout_minutes: 15   # per-task deadline is this x review rounds
   # effort: medium      # low | medium | high = 1 | 2 | 3 review rounds
@@ -182,20 +182,8 @@ OCR 1.13.8 removed `ocr review --tools`, so the former no-search tool set
 Protection on very large PRs now relies on OCR's own `file_read` result bounds
 and the token budget, not on removing `code_search`.
 
-Swear Review also enables tracked CUDA (`.cu`, `.cuh`) and HIP (`.hip`) files
-with the GPU review rules from upstream [PR #1768](https://github.com/alibaba/open-code-review/pull/1768),
-pinned at `8555d2853adc3b68e723c0ba9cdc26497b8b5ee2` while that change is unmerged.
-The bundled rules and OCR 1.13.13 default exclusions are under Apache 2.0
-(see `config/LICENSE-ocr-tools.txt`). Each job keeps them in its isolated OCR
-HOME; the target repository is not modified. Project includes, excludes and
-matching custom rules keep their precedence. Built-in default path exclusions
-still apply to CUDA/HIP unless a project explicitly includes those paths;
-OCR's `.gitignore`, binary and secret-path protections also remain in effect.
-GPU rules check correctness in the project's build and hardware context;
-they do not execute kernels or replace GPU tests.
-CUDA/HIP paths containing literal braces need a project include matching their
-parent directory; otherwise they fail explicitly because OCR 1.13.13 cannot
-safely escape them in an include pattern.
+OCR reviews CUDA (`.cu`, `.cuh`) and HIP (`.hip`) files natively with its
+built-in GPU rules. These are static checks; they do not replace GPU tests.
 
 DeepSeek remains the primary model. Optional `llm.chatgpt_fallback` retries the
 same commit range once after OCR reports exhausted HTTP 429 retries and only
@@ -351,11 +339,11 @@ When upgrading OCR:
 5. Only then change the pinned version in `Dockerfile`, `package.json`, and
    `config.example.yaml`.
 
-The `ocr-v1.13.13-*.json` contract fixtures are sanitized captures from isolated
-complete, provider-failed, token-budget partial, cancelled, skipped, and
-HTTP 429 (quota) runs. OCR exits non-zero for failed, cancelled and quota runs and
-0 for complete, skipped and budget-only partial runs; the worker parses stdout
-regardless of the exit code.
+The `ocr-v1.14.11-*.json` contract fixtures are captures from isolated runs of
+the real binary against a local stub LLM: complete, provider-failed, token-budget
+partial, cancelled, skipped, and HTTP 429 (quota). OCR exits non-zero for failed,
+cancelled and quota runs and 0 for complete, skipped and budget-only partial runs;
+the worker parses stdout regardless of the exit code.
 
 ## Operational endpoints
 

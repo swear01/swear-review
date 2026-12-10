@@ -4,7 +4,6 @@ import { lstatSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSyn
 import path from 'node:path';
 import type { OcrEffort } from '../config/schema.js';
 import type { Logger } from '../util/logger.js';
-import { prepareOcrRules } from './ocr-rules.js';
 
 export interface OcrProcessResult {
   stdout: string;
@@ -43,7 +42,6 @@ export async function runOcr(input: OcrRunInput): Promise<OcrProcessResult> {
   input.signal?.throwIfAborted();
   if (input.chatgpt) prepareChatGptHome(input.homeDir, input.repoDir, input.chatgpt.auth_dir);
   const backgroundFile = repositoryBackgroundFile(input.repoDir);
-  const rulesFile = await prepareOcrRules(input.repoDir, input.homeDir, input.signal);
   const args = [
     'review',
     '--from', input.baseSha,
@@ -54,7 +52,6 @@ export async function runOcr(input: OcrRunInput): Promise<OcrProcessResult> {
     '--timeout', String(input.timeoutMinutes),
     ...(input.effort ? ['--effort', input.effort] : []),
     '--repo', input.repoDir,
-    '--rule', rulesFile,
     ...(backgroundFile ? ['--background-file', backgroundFile] : []),
     ...(input.chatgpt ? ['--provider', 'chatgpt', ...(input.chatgpt.model ? ['--model', input.chatgpt.model] : [])] : []),
   ];

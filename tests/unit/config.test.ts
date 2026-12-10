@@ -7,7 +7,7 @@ import { loadConfigFile, parseConfig, resolveRepoConfig, defaultConfig } from '.
 describe('parseConfig', () => {
   it('applies safe defaults for empty config', () => {
     const c = parseConfig('');
-    expect(c.ocr.version).toBe('1.13.13');
+    expect(c.ocr.version).toBe('1.14.11');
     expect(c.ocr.timeout_minutes).toBe(15);
     expect(c.ocr.effort).toBeUndefined();
     expect(parseConfig('ocr:\n  effort: low').ocr.effort).toBe('low');

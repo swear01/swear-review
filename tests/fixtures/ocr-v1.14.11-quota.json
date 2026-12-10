@@ -1,0 +1,180 @@
+{
+  "status": "failed",
+  "llm": {
+    "model": "deepseek-flash"
+  },
+  "message": "Review failed: 0 finding(s); 3 of 3 selected item(s) failed.",
+  "summary": {
+    "files_reviewed": 3,
+    "comments": 0,
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "elapsed": "14s"
+  },
+  "tool_calls": {
+    "total": 0,
+    "by_tool": {},
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": null,
+  "groups": [
+    {
+      "label": "small change set",
+      "files": [
+        "alpha/main.go",
+        "beta/main.go",
+        "gamma/main.go"
+      ]
+    }
+  ],
+  "session_id": "20bb7f89-2a0b-4110-80ac-789e4dd203a5",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "20bb7f89-2a0b-4110-80ac-789e4dd203a5",
+    "operation": "review",
+    "terminal_state": "failed",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "HEAD~1",
+      "requested_head": "HEAD",
+      "resolved_base": "a4aea0c2402620147976d991656bb65a49789c25",
+      "resolved_head": "f101f00e188cd68a3fe431c0bbfeaa4ac3f24670",
+      "exact_range": "a4aea0c2402620147976d991656bb65a49789c25..f101f00e188cd68a3fe431c0bbfeaa4ac3f24670",
+      "source_artifact_sha256": "cb069f5b63980a215d6a6bc1e27af7cadf39994f870c7de252aa110e9301cb4f"
+    },
+    "execution": {
+      "ocr_version": "v1.14.11",
+      "model": "deepseek-flash",
+      "configured_concurrency": 1,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "77361ee3e7a3ab0b4ab3b6fbe56c09c7c02e83722fcce12db220c2af88cd9d4e",
+      "runtime_config_sha256": "be7e0408be1d9f26d3e5adb2abf052ef6ee13a76df70a515f0ce1c0660f946e5"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "35769706571df0f09ccfb78a01cc6a8dfd466100ac949c96f09f2041b7d6715b"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "b9bb6271b175dc809b5c03ff17dc20737c22ae042850fef9776d891e2b7aed5b"
+        },
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "de94cac9dc31812abf9bb4f8f061aea30c709a6034996e83007c26a0f47e99fe"
+        }
+      ],
+      "completed": [],
+      "reused": [],
+      "failed": [
+        {
+          "item_id": "19f86cdaedbf42e2de58ea795511117dff2ee61ce3d4ad00a4b303ef73852b68",
+          "path": "gamma/main.go",
+          "fingerprint": "35769706571df0f09ccfb78a01cc6a8dfd466100ac949c96f09f2041b7d6715b",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        },
+        {
+          "item_id": "b6336d566cb2d055b90d5149a50d3a74e8dcd41d16bc62fc019d90ec26fbe7b8",
+          "path": "beta/main.go",
+          "fingerprint": "b9bb6271b175dc809b5c03ff17dc20737c22ae042850fef9776d891e2b7aed5b",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        },
+        {
+          "item_id": "f32631db859b32cfdd535487fd0e5f72b08fd6fe956b65e3da5dd93ef9895c56",
+          "path": "alpha/main.go",
+          "fingerprint": "de94cac9dc31812abf9bb4f8f061aea30c709a6034996e83007c26a0f47e99fe",
+          "classification": "provider",
+          "reason": "provider or subtask request failed"
+        }
+      ],
+      "waived": [],
+      "excluded": []
+    },
+    "elapsed_ms": 13525
+  },
+  "retry_report": {
+    "schema_version": "ocr.llm-retry-report/v1",
+    "total_requests": 1,
+    "retried_requests": 1,
+    "total_retries": 5,
+    "recovered_requests": 0,
+    "failed_requests": 1,
+    "cancelled_requests": 0,
+    "requests": [
+      {
+        "logical_request_id": "ecbc525e1c59e36caa464dd1d105c1118594bb310510425f85f0c8d68816c3cc",
+        "provider": "",
+        "model": "deepseek-flash",
+        "file_path": "alpha/main.go,beta/main.go,gamma/main.go",
+        "task_type": "main_task",
+        "request_no": 1,
+        "outcome": "failed",
+        "attempts": [
+          {
+            "attempt": 1,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 2,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "observed_backoff_ms": 474,
+            "duration_to_headers_ms": 3
+          },
+          {
+            "attempt": 3,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "observed_backoff_ms": 840,
+            "duration_to_headers_ms": 1
+          },
+          {
+            "attempt": 4,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "observed_backoff_ms": 1715,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 5,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "observed_backoff_ms": 4000,
+            "duration_to_headers_ms": 2
+          },
+          {
+            "attempt": 6,
+            "outcome": "error",
+            "error_class": "rate_limited",
+            "failure_phase": "http",
+            "status_code": 429,
+            "observed_backoff_ms": 6393,
+            "duration_to_headers_ms": 2
+          }
+        ]
+      }
+    ]
+  }
+}

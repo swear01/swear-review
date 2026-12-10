@@ -1,0 +1,63 @@
+{
+  "status": "skipped",
+  "llm": {
+    "model": "deepseek-flash"
+  },
+  "message": "Review skipped: no items were selected.",
+  "summary": {
+    "files_reviewed": 0,
+    "comments": 0,
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "elapsed": "0s"
+  },
+  "tool_calls": {
+    "total": 0,
+    "by_tool": {},
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": [],
+  "session_id": "4a952349-38e4-4e2f-b90f-5b001ff2d74e",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "4a952349-38e4-4e2f-b90f-5b001ff2d74e",
+    "operation": "review",
+    "terminal_state": "skipped",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "HEAD~1",
+      "requested_head": "HEAD",
+      "resolved_base": "a15b9d053d80b725705b62b4b55eb13630bb1bc5",
+      "resolved_head": "f0607eda50d01448975d97f207555ad43498b157",
+      "exact_range": "a15b9d053d80b725705b62b4b55eb13630bb1bc5..f0607eda50d01448975d97f207555ad43498b157",
+      "source_artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "execution": {
+      "ocr_version": "v1.14.11",
+      "model": "deepseek-flash",
+      "configured_concurrency": 1,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "77361ee3e7a3ab0b4ab3b6fbe56c09c7c02e83722fcce12db220c2af88cd9d4e",
+      "runtime_config_sha256": "65ba86594129ba22060c6f2d11f240a0ee6f8a2cb400d1c1e923f8acc1599965"
+    },
+    "coverage": {
+      "selected": [],
+      "completed": [],
+      "reused": [],
+      "failed": [],
+      "waived": [],
+      "excluded": [
+        {
+          "item_id": "5513e08b2a7a2bd1474a6452d9bc1b53c9b16406f75a10e4eaf4d17e219a038c",
+          "path": "README.md",
+          "exclude_reason": "unsupported_ext"
+        }
+      ]
+    },
+    "elapsed_ms": 52
+  }
+}

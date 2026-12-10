@@ -174,7 +174,7 @@ running process.
 ## ChatGPT quota fallback
 
 DeepSeek stays primary. To enable the optional fallback, first sign in using
-OCR's [ChatGPT preview flow](https://github.com/alibaba/open-code-review/blob/v1.13.13/pages/src/content/docs/en/chatgpt-preview.md):
+OCR's [ChatGPT preview flow](https://github.com/alibaba/open-code-review/blob/v1.14.11/pages/src/content/docs/en/chatgpt-preview.md):
 
 ```bash
 ocr auth login --provider chatgpt
