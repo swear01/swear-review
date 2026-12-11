@@ -37,6 +37,8 @@ export interface CheckoutInput {
 export async function checkoutRepository(input: CheckoutInput): Promise<CheckoutResult> {
   const workspaceDir = path.join(input.workspaceRoot, `job-${input.jobId}`);
   const repoDir = path.join(workspaceDir, 'repo');
+  // A job requeued after a restart finds its old half-finished workspace here.
+  cleanupWorkspace(workspaceDir);
   mkdirSync(workspaceDir, { recursive: true });
 
   try {
