@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { InstallationOctokit } from './app.js';
 import type { Logger } from '../util/logger.js';
 import type { Finding } from '../types.js';
@@ -62,9 +63,10 @@ async function attachCommentIds(
   batch: InlineCommentInput[],
 ): Promise<Array<{ id: number | null; path: string; line: number; startLine: number | null }>> {
   const wanted = batch.map((c) => ({ path: c.path, line: c.line, startLine: c.startLine ?? null }));
+  const wantedKeys = new Set(wanted.map((w) => `${w.path}:${w.line}`));
   const found = new Map<string, RawReviewComment>();
   let page = 1;
-  while (found.size < wanted.length && page <= 10) {
+  while (found.size < wantedKeys.size && page <= 10) {
     const res = await octokit.rest.pulls.listReviewCommentsForRepo({
       owner: input.owner,
       repo: input.repo,
@@ -76,7 +78,7 @@ async function attachCommentIds(
     });
     for (const c of res.data) {
       const key = `${c.path ?? ''}:${c.line ?? c.original_line ?? ''}`;
-      if (!found.has(key)) found.set(key, c as RawReviewComment);
+      if (wantedKeys.has(key) && !found.has(key)) found.set(key, c as RawReviewComment);
     }
     if (res.data.length < 100) break;
     page++;
@@ -87,10 +89,30 @@ async function attachCommentIds(
   });
 }
 
+const RATE_LIMIT_RETRIES = 3;
+const RATE_LIMIT_DEFAULT_WAIT_SECONDS = 60;
+const RATE_LIMIT_MAX_WAIT_SECONDS = 300;
+
+/** Seconds to wait when GitHub rejected a call for rate limiting, else null. */
+export function rateLimitWaitSeconds(err: unknown): number | null {
+  const e = err as { status?: number; message?: string; response?: { headers?: Record<string, string | undefined> } };
+  if (e.status === 422 && /submitted too quickly/i.test(e.message ?? '')) return RATE_LIMIT_DEFAULT_WAIT_SECONDS;
+  if (e.status !== 403 && e.status !== 429) return null;
+  const retryAfter = Number(e.response?.headers?.['retry-after']);
+  const hasRetryAfter = Number.isFinite(retryAfter) && retryAfter > 0;
+  if (e.status === 403 && !hasRetryAfter && !/rate limit/i.test(e.message ?? '')) return null;
+  return Math.min(hasRetryAfter ? retryAfter : RATE_LIMIT_DEFAULT_WAIT_SECONDS, RATE_LIMIT_MAX_WAIT_SECONDS);
+}
+
 /**
  * Publishes inline review comments in batches of `batchSize`.
- * Falls back to per-comment posting when a batch fails (e.g. a 422 because a
- * line is not in the diff) and routes failed comments to the returned `failed` list.
+ *
+ * GitHub rejects a whole review when one line is not in the diff, so a rejected
+ * batch (422) is split in half until the bad comments are isolated. A rate-limited
+ * batch is retried after the requested wait; posting its comments one by one
+ * would only extend the limit. If the limit persists, nothing more is posted.
+ * Other errors are not about a single comment, so the batch is not split.
+ * Unpublished comments are returned in `failed`.
  */
 export async function postInlineComments(
   octokit: InstallationOctokit,
@@ -105,18 +127,20 @@ export async function postInlineComments(
     mode: string;
     ocrVersion: string;
     model: string;
+    sleep?: (ms: number) => Promise<unknown>;
   },
 ): Promise<{ published: PublishedInlineComment[]; failed: InlineCommentInput[] }> {
-  const published: PublishedInlineComment[] = [];
+  const wait = input.sleep ?? sleep;
+  const posted: InlineCommentInput[] = [];
   const failed: InlineCommentInput[] = [];
-  const batches: InlineCommentInput[][] = [];
+  const queue: InlineCommentInput[][] = [];
   for (let i = 0; i < input.comments.length; i += input.batchSize) {
-    batches.push(input.comments.slice(i, i + input.batchSize));
+    queue.push(input.comments.slice(i, i + input.batchSize));
   }
 
-  for (let b = 0; b < batches.length; b++) {
-    const batch = batches[b]!;
-    const reviewBody = `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · batch ${b + 1}/${batches.length} · OCR ${input.ocrVersion} · ${input.model}`;
+  let rateLimitRetries = 0;
+  while (queue.length > 0) {
+    const batch = queue.shift()!;
     try {
       await octokit.rest.pulls.createReview({
         owner: input.owner,
@@ -124,7 +148,7 @@ export async function postInlineComments(
         pull_number: input.prNumber,
         commit_id: input.headSha,
         event: 'COMMENT',
-        body: reviewBody,
+        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · OCR ${input.ocrVersion} · ${input.model}`,
         comments: batch.map((c) => ({
           path: c.path,
           line: c.line,
@@ -133,42 +157,44 @@ export async function postInlineComments(
           body: c.body,
         })),
       });
-      const attached = await attachCommentIds(octokit, input, batch);
-      for (const a of attached) {
-        published.push({ githubCommentId: a.id, path: a.path, line: a.line, startLine: a.startLine });
-      }
+      posted.push(...batch);
+      rateLimitRetries = 0;
     } catch (err) {
-      log.warn(
-        { err: (err as Error).message, batchSize: batch.length, batch: b + 1 },
-        'review batch failed; falling back to per-comment posting',
-      );
-      for (const c of batch) {
-        try {
-          await octokit.rest.pulls.createReview({
-            owner: input.owner,
-            repo: input.repo,
-            pull_number: input.prNumber,
-            commit_id: input.headSha,
-            event: 'COMMENT',
-            body: reviewBody,
-            comments: [
-              {
-                path: c.path,
-                line: c.line,
-                ...(c.startLine !== undefined ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}),
-                side: 'RIGHT' as const,
-                body: c.body,
-              },
-            ],
-          });
-          const attached = await attachCommentIds(octokit, input, [c]);
-          published.push({ githubCommentId: attached[0]!.id, path: c.path, line: c.line, startLine: c.startLine ?? null });
-        } catch (err2) {
-          log.warn({ err: (err2 as Error).message, path: c.path, line: c.line }, 'inline comment failed; routing to summary');
-          failed.push(c);
+      const message = (err as Error).message;
+      const waitSeconds = rateLimitWaitSeconds(err);
+      if (waitSeconds !== null) {
+        queue.unshift(batch);
+        if (rateLimitRetries >= RATE_LIMIT_RETRIES) {
+          const rest = queue.splice(0).flat();
+          log.warn({ err: message, comments: rest.length }, 'GitHub rate limit persists; routing remaining comments to summary');
+          failed.push(...rest);
+          break;
         }
+        rateLimitRetries++;
+        log.warn({ err: message, waitSeconds, attempt: rateLimitRetries }, 'GitHub rate limit; waiting before retrying the batch');
+        await wait(waitSeconds * 1000);
+      } else if (batch.length > 1 && (err as { status?: number }).status === 422) {
+        log.warn({ err: message, batchSize: batch.length }, 'review batch failed; splitting it');
+        const middle = Math.ceil(batch.length / 2);
+        queue.unshift(batch.slice(0, middle), batch.slice(middle));
+      } else {
+        log.warn({ err: message, comments: batch.map((c) => `${c.path}:${c.line}`) }, 'inline comments failed; routing to summary');
+        failed.push(...batch);
       }
     }
   }
-  return { published, failed };
+
+  // The comments are already public here: a failed id lookup must not repost them.
+  let ids: Awaited<ReturnType<typeof attachCommentIds>> | undefined;
+  if (posted.length > 0) {
+    try {
+      ids = await attachCommentIds(octokit, input, posted);
+    } catch (err) {
+      log.warn({ err: (err as Error).message }, 'could not look up published comment ids');
+    }
+  }
+  return {
+    published: posted.map((c, i) => ({ githubCommentId: ids?.[i]?.id ?? null, path: c.path, line: c.line, startLine: c.startLine ?? null })),
+    failed,
+  };
 }

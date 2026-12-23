@@ -201,6 +201,9 @@ function inlineItemLine(f: Finding): number {
   return (f.endLine && f.endLine > 0 ? f.endLine : f.startLine) ?? 0;
 }
 
+/** GitHub rejects comments over 65,536 characters; leave room for the header and status. */
+const MAX_SUMMARY_CHARS = 60_000;
+
 /** Sticky summary body (spec §15). */
 export function buildSummaryBody(input: {
   mode: ReviewMode;
@@ -241,11 +244,20 @@ export function buildSummaryBody(input: {
     if (input.routedFindings.length > 0) {
       lines.push('');
       lines.push('Routed to summary:');
-      for (const f of input.routedFindings.slice(0, 20)) {
+      // The summary is the only place these findings appear, so keep their full text.
+      let size = lines.join('\n').length;
+      let shown = 0;
+      for (const f of input.routedFindings) {
         const loc = f.startLine ? `${f.path}:${f.startLine}` : f.path;
-        lines.push(`- \`${loc}\` — ${f.message.split('\n')[0]}`);
+        const label = [f.severity, f.category].filter(Boolean).join(' · ');
+        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.message.replace(/\n/g, '\n  ')}`;
+        if (size + entry.length + 1 > MAX_SUMMARY_CHARS) continue;
+        lines.push(entry);
+        size += entry.length + 1;
+        shown++;
       }
-      if (input.routedFindings.length > 20) lines.push('- …');
+      const omitted = input.routedFindings.length - shown;
+      if (omitted > 0) lines.push('', `⚠️ ${omitted} more finding(s) did not fit here. This review is not fully visible; run it again.`);
     }
   }
   lines.push('');
