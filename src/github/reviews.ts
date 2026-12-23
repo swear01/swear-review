@@ -63,9 +63,10 @@ async function attachCommentIds(
   batch: InlineCommentInput[],
 ): Promise<Array<{ id: number | null; path: string; line: number; startLine: number | null }>> {
   const wanted = batch.map((c) => ({ path: c.path, line: c.line, startLine: c.startLine ?? null }));
+  const wantedKeys = new Set(wanted.map((w) => `${w.path}:${w.line}`));
   const found = new Map<string, RawReviewComment>();
   let page = 1;
-  while (found.size < wanted.length && page <= 10) {
+  while (found.size < wantedKeys.size && page <= 10) {
     const res = await octokit.rest.pulls.listReviewCommentsForRepo({
       owner: input.owner,
       repo: input.repo,
@@ -77,7 +78,7 @@ async function attachCommentIds(
     });
     for (const c of res.data) {
       const key = `${c.path ?? ''}:${c.line ?? c.original_line ?? ''}`;
-      if (!found.has(key)) found.set(key, c as RawReviewComment);
+      if (wantedKeys.has(key) && !found.has(key)) found.set(key, c as RawReviewComment);
     }
     if (res.data.length < 100) break;
     page++;

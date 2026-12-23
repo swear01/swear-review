@@ -100,6 +100,12 @@ describe('buildSummaryBody routed findings', () => {
     expect(text).not.toContain('did not fit');
   });
 
+  it('skips one oversized finding and still shows the ones after it', () => {
+    const text = body([finding(1, 'x'.repeat(70_000)), finding(2)]);
+    expect(text).toContain('`a.ts:2`');
+    expect(text).toContain('⚠️ 1 more finding(s) did not fit');
+  });
+
   it('stays under the GitHub limit and states how many findings are missing', () => {
     const text = body(Array.from({ length: 100 }, (_, i) => finding(i + 1, 'x'.repeat(1000))));
     expect(text.length).toBeLessThan(65_000);

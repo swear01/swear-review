@@ -251,7 +251,7 @@ export function buildSummaryBody(input: {
         const loc = f.startLine ? `${f.path}:${f.startLine}` : f.path;
         const label = [f.severity, f.category].filter(Boolean).join(' · ');
         const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.message.replace(/\n/g, '\n  ')}`;
-        if (size + entry.length + 1 > MAX_SUMMARY_CHARS) break;
+        if (size + entry.length + 1 > MAX_SUMMARY_CHARS) continue;
         lines.push(entry);
         size += entry.length + 1;
         shown++;
