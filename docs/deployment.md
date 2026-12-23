@@ -114,7 +114,9 @@ logins working while the host is short of memory:
 
 ```bash
 sudo systemctl set-property ssh.service MemoryMin=128M
-sudo systemctl set-property system.slice MemoryMin=128M
+sudo systemctl set-property systemd-logind.service MemoryMin=32M
+sudo systemctl set-property dbus.service MemoryMin=32M
+sudo systemctl set-property system.slice MemoryMin=256M
 sudo systemctl set-property user.slice MemoryMin=256M
 ```
 
