@@ -13,11 +13,15 @@ ExecStart=/usr/local/bin/node dist/index.js
 Restart=always
 RestartSec=5
 
-# Oracle resource limits: keep a full review from starving the host.
+# Oracle resource limits: reviews may use every idle CPU core, but SSH and the
+# other services go first. The memory cap leaves over half of the 11 GB host free,
+# and without swap a review that hits the cap is killed instead of thrashing.
+CPUWeight=20
+IOWeight=20
 MemoryHigh=4G
 MemoryMax=5G
 MemorySwapMax=0
-CPUQuota=100%
+OOMScoreAdjust=500
 TasksMax=512
 
 [Install]
