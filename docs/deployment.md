@@ -107,9 +107,18 @@ The service unit is versioned at
 non-root `ubuntu` service user, points at the external data directory, and
 includes the Oracle resource limits. The Oracle deploy script intentionally
 uses these fixed paths and user; its only argument is the Git ref to deploy.
-The service starts reclaiming memory at 4 GiB and is stopped at 5 GiB. This
-leaves headroom for concurrent OCR workers without allowing them to starve the
-other Oracle services.
+The service starts reclaiming memory at 7 GiB and is stopped at 8 GiB, which
+leaves about 3.6 GB of the host for everything else. The other Oracle services
+have no cap and can fill that, so reserve memory for SSH once per host to keep
+logins working while the host is short of memory:
+
+```bash
+sudo systemctl set-property ssh.service MemoryMin=128M
+sudo systemctl set-property systemd-logind.service MemoryMin=32M
+sudo systemctl set-property dbus.service MemoryMin=32M
+sudo systemctl set-property system.slice MemoryMin=256M
+sudo systemctl set-property user.slice MemoryMin=256M
+```
 
 ### Convert an existing copied deployment
 
