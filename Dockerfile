@@ -10,6 +10,7 @@ FROM node:24-trixie-slim AS base
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep fd-find \
   && rm -rf /var/lib/apt/lists/* \
+  && rg --version && fdfind --version \
   && git --version \
   && GITVER=$(git --version | grep -oE '[0-9]+\.[0-9]+' | head -1) \
   && MAJOR=${GITVER%%.*} \

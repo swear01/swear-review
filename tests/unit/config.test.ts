@@ -45,6 +45,7 @@ describe('parseConfig', () => {
     expect(c.pi).toEqual({ find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: { thinking: { type: 'disabled' } } });
     expect(resolveRepoConfig(c, 'o', 'other').review.engine).toBe('ocr');
     expect(resolveRepoConfig(c, 'o', 'trial').review.engine).toBe('pi');
+    expect(() => parseConfig('pi:\n  no_thinking_params:\n    max_tokens: 9')).toThrow('must not set');
     expect(() => parseConfig('review:\n  engine: pi\nllm:\n  use_anthropic: true')).toThrow('chat-completions');
   });
 

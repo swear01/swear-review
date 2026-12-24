@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 const OCR_VERSION = '1.14.11';
 
+export const ReviewEngineSchema = z.enum(['ocr', 'pi']);
 export const GateModeSchema = z.enum(['off', 'check', 'managed']);
 export const GateStrategySchema = z.enum(['single', 'any']);
 
@@ -90,7 +91,7 @@ const ReviewConfigSchema = z
     default_mode: z.enum(['full', 'incremental']).default('full'),
     review_drafts: z.boolean().default(false),
     /** Review engine: Alibaba OCR, or Pi agents that read the checkout. */
-    engine: z.enum(['ocr', 'pi']).default('ocr'),
+    engine: ReviewEngineSchema.default('ocr'),
     triggers: TriggerSchema.default({ ...TRIGGER_DEFAULTS }),
   })
   .default({ auto: true, default_mode: 'full', review_drafts: false, engine: 'ocr', triggers: { ...TRIGGER_DEFAULTS } });
@@ -127,6 +128,7 @@ const OcrConfigSchema = z
   })
   .default({ version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} });
 
+const RESERVED_REQUEST_KEYS = ['model', 'messages', 'tools', 'stream', 'max_tokens'];
 const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: { thinking: { type: 'disabled' } } as Record<string, unknown> };
 
 const PiConfigSchema = z
@@ -141,9 +143,11 @@ const PiConfigSchema = z
      * Request parameters that turn thinking off when a pass that ran out of time writes up its notes.
      * A backend that ignores them keeps thinking and the pass can end without a result.
      */
-    no_thinking_params: z.record(z.string(), z.unknown()).default(() => ({ ...PI_DEFAULTS.no_thinking_params })),
+    no_thinking_params: z.record(z.string(), z.unknown())
+      .refine((params) => !RESERVED_REQUEST_KEYS.some((key) => key in params), `no_thinking_params must not set ${RESERVED_REQUEST_KEYS.join(', ')}`)
+      .default(() => structuredClone(PI_DEFAULTS.no_thinking_params)),
   })
-  .default(() => ({ ...PI_DEFAULTS }));
+  .default(() => structuredClone(PI_DEFAULTS));
 
 const LlmConfigSchema = z
   .object({
@@ -223,7 +227,7 @@ const RepoOverrideSchema = z.object({
     integration_id: z.number().int().positive().optional(),
     providers: GateProvidersSchema.optional(),
   }).optional(),
-  review: z.object({ auto: z.boolean().optional(), engine: z.enum(['ocr', 'pi']).optional() }).optional(),
+  review: z.object({ auto: z.boolean().optional(), engine: ReviewEngineSchema.optional() }).optional(),
 });
 
 const AppConfigSchema = z
@@ -268,7 +272,7 @@ const AppConfigSchema = z
     app: { name: 'Swear Review', check_name: 'Swear Review' },
     review: { auto: true, default_mode: 'full' as const, review_drafts: false, engine: 'ocr' as const, triggers: { ...TRIGGER_DEFAULTS } },
     ocr: { version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} },
-    pi: { ...PI_DEFAULTS },
+    pi: structuredClone(PI_DEFAULTS),
     llm: { url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash', use_anthropic: false },
     publication: { deduplicate: true, sticky_summary: true, comment_batch_size: 50 },
     workers: { max_review_jobs: 2, poll_interval_ms: 1000, workspace_dir: '/tmp/swear-review', clone_url_template: 'https://github.com/{owner}/{repo}.git', partial_clone: true },

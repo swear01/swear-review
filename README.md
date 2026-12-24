@@ -233,12 +233,12 @@ The Pi engine:
 - stops each pass near `pi.find_seconds` and has it answer from its notes. A pass
   without an answer is retried once; if that fails, the review is incomplete and
   the check fails like a partial OCR run;
-- leaves lockfiles, and the largest files beyond 800,000 diff characters, out of
-  the prompt and names them in the summary;
+- does not review binaries and lockfiles. The largest files beyond 800,000 diff
+  characters are read by the agents instead of attached; the summary names both;
 - needs a DeepSeek-style chat-completions endpoint (`llm.use_anthropic: false`)
   and does not use `llm.chatgpt_fallback`, `.opencodereview/rule.json` or any
   `ocr.*` setting;
-- reads the same `.opencodereview/background.md` (first 8,000 characters).
+- reads the same `.opencodereview/background.md` (first 8,000 bytes).
 
 `pi.split: 2` to `4` divides the changed files among more agents. With a lower
 `find_seconds` this is faster, but in our comparison it found less and reported

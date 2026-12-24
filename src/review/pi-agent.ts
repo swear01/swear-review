@@ -146,6 +146,8 @@ export class PiAgentRunner {
     const cut = setTimeout(() => { result.cut = true; abort(); }, (input.softSeconds + CUT_AFTER_S) * 1000);
     let writeUp: NodeJS.Timeout | undefined;
     try {
+      // The signal may have fired while the session was being created, before the listener existed.
+      input.signal?.throwIfAborted();
       await session.prompt(input.prompt);
       clearTimeout(cut);
       input.signal?.throwIfAborted();

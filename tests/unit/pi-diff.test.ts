@@ -30,27 +30,28 @@ describe('readPullRequestDiff', () => {
     write('image.bin', Buffer.from([0, 1, 2, 0]));
     write('web/package-lock.json', '{"locked":true}\n');
     const diff = await readPullRequestDiff({ repoDir: dir, baseSha: base, headSha: commit(), env: process.env });
-    expect(diff.files.map((f) => f.path).sort()).toEqual(['image.bin', 'new name.ts', 'web/package-lock.json', '遊戲/劇情.md'].sort());
-    expect(diff.files.find((f) => f.path === 'image.bin')?.binary).toBe(true);
+    expect(diff.files.map((f) => f.path).sort()).toEqual(['new name.ts', '遊戲/劇情.md'].sort());
     expect(diff.text).toContain('b/遊戲/劇情.md');
-    expect(diff.omitted).toEqual(['web/package-lock.json']);
+    expect(diff).toMatchObject({ lockfiles: ['web/package-lock.json'], omitted: [] });
     expect(diff.text).not.toContain('locked');
   });
 
   it('leaves out the largest files, and only those, when the diff is too long', async () => {
     const base = commit();
     write('big.txt', 'x\n'.repeat(5000));
+    write('大檔.txt', 'y\n'.repeat(4000));
     write('[a]*.txt', 'small\n');
     const diff = await readPullRequestDiff({ repoDir: dir, baseSha: base, headSha: commit(), env: process.env, maxChars: 2000 });
-    expect(diff.omitted).toEqual(['big.txt']);
+    expect(diff.omitted.sort()).toEqual(['big.txt', '大檔.txt'].sort());
+    expect(diff.files).toHaveLength(3);
     expect(diff.text).toContain('small');
   });
 
-  it('returns no text when nothing readable is left', async () => {
+  it('has nothing to review when only a lockfile changed', async () => {
     const base = commit();
     write('yarn.lock', 'x\n');
     const diff = await readPullRequestDiff({ repoDir: dir, baseSha: base, headSha: commit(), env: process.env });
-    expect(diff).toMatchObject({ text: '', omitted: ['yarn.lock'] });
+    expect(diff).toEqual({ text: '', files: [], lockfiles: ['yarn.lock'], omitted: [] });
   });
 });
 

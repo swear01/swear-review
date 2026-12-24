@@ -263,6 +263,7 @@ export class Worker {
             mode: job.mode === 'full' ? 'Full' : 'Incremental',
             model: ocr.model ?? resolved.llm.model,
             ocrVersion: ocr.ocrVersion ?? resolved.ocr.version,
+            engine: ocr.engine,
             findingsCount: publish.totalFindings,
             durationSec,
             counts: publish.counts,
@@ -287,8 +288,8 @@ export class Worker {
       await this.reconcileAnyProviderGate(job, resolved, log).catch((err) => log.warn({ err: (err as Error).message }, 'provider gate reconciliation failed'));
 
       if (reviewError) {
-        this.ctx.metrics.reviewsFailed.inc({ repo: `${job.repo_owner}/${job.repo_name}`, kind: 'ocr' });
-        this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
+        this.ctx.metrics.reviewsFailed.inc({ repo: `${job.repo_owner}/${job.repo_name}`, kind: resolved.review.engine });
+        if (resolved.review.engine === 'ocr') this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
       } else {
         this.ctx.metrics.reviewsSuccess.inc({ repo: `${job.repo_owner}/${job.repo_name}`, mode: job.mode });
       }
@@ -457,7 +458,7 @@ export class Worker {
       signal: ac.signal,
       log,
     });
-    if (result.status === 'failed') throw new ReviewError('ocr', `Pi review failed: ${result.message ?? 'unknown error'}`);
+    if (result.status === 'failed') throw new ReviewError('pi', `Pi review failed: ${result.message ?? 'unknown error'}`);
     // A missing pass is an incomplete review, never a clean one.
     return { result, reviewError: result.status === 'partial' ? `Pi review incomplete: ${result.message}` : undefined };
   }
@@ -558,7 +559,7 @@ export class Worker {
     }
     const resolved = resolveRepoConfig(this.ctx.config, job.repo_owner, job.repo_name);
     const model = attemptedModel ?? resolved.llm.model;
-    const engine = engineLine(resolved.review.engine === 'pi' ? 'Pi' : resolved.ocr.version);
+    const engine = resolved.review.engine === 'pi' ? 'Engine: Pi' : engineLine(resolved.ocr.version);
     const failClosed = resolved.gate.fail_closed_on_review_error;
 
     if (runId != null) {

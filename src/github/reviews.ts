@@ -2,7 +2,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { InstallationOctokit } from './app.js';
 import type { Logger } from '../util/logger.js';
 import type { Finding } from '../types.js';
-import { engineLine } from './checks.js';
 
 export interface PublishedInlineComment {
   githubCommentId: number | null;
@@ -127,6 +126,7 @@ export async function postInlineComments(
     batchSize: number;
     mode: string;
     ocrVersion: string;
+    engine?: 'pi';
     model: string;
     sleep?: (ms: number) => Promise<unknown>;
   },
@@ -135,8 +135,10 @@ export async function postInlineComments(
   const posted: InlineCommentInput[] = [];
   const failed: InlineCommentInput[] = [];
   const queue: InlineCommentInput[][] = [];
-  for (let i = 0; i < input.comments.length; i += input.batchSize) {
-    queue.push(input.comments.slice(i, i + input.batchSize));
+  // GitHub rejects a range that does not start before its last line.
+  const comments = input.comments.map((c) => (c.startLine !== undefined && c.startLine >= c.line ? { ...c, startLine: undefined } : c));
+  for (let i = 0; i < comments.length; i += input.batchSize) {
+    queue.push(comments.slice(i, i + input.batchSize));
   }
 
   let rateLimitRetries = 0;
@@ -149,11 +151,11 @@ export async function postInlineComments(
         pull_number: input.prNumber,
         commit_id: input.headSha,
         event: 'COMMENT',
-        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · ${engineLine(input.ocrVersion).replace('Engine: ', '').replace(': ', ' ')} · ${input.model}`,
+        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · ${input.engine === 'pi' ? '' : 'OCR '}${input.ocrVersion} · ${input.model}`,
         comments: batch.map((c) => ({
           path: c.path,
           line: c.line,
-          ...(c.startLine !== undefined && c.startLine < c.line ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}),
+          ...(c.startLine !== undefined ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}),
           side: 'RIGHT' as const,
           body: c.body,
         })),

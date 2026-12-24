@@ -121,6 +121,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
     batchSize: config.publication.comment_batch_size,
     mode: input.mode,
     ocrVersion: ocr.ocrVersion ?? config.ocr.version,
+    engine: ocr.engine,
     model: ocr.model ?? config.llm.model,
   });
 
@@ -161,6 +162,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
       mode: input.mode,
       model: ocr.model ?? config.llm.model,
       ocrVersion: ocr.ocrVersion ?? config.ocr.version,
+      engine: ocr.engine,
       headSha: job.head_sha,
       counts,
       total: findings.length,
@@ -210,6 +212,7 @@ export function buildSummaryBody(input: {
   mode: ReviewMode;
   model: string;
   ocrVersion: string;
+  engine?: 'pi';
   headSha: string;
   counts: Record<string, number>;
   total: number;
@@ -225,7 +228,7 @@ export function buildSummaryBody(input: {
   const lines: string[] = [];
   lines.push(`Mode: ${input.mode === 'full' ? 'Full PR' : 'Incremental'}`);
   lines.push(`Model: ${input.model}`);
-  lines.push(engineLine(input.ocrVersion));
+  lines.push(engineLine(input.ocrVersion, input.engine));
   lines.push(`Commit: ${input.headSha.slice(0, 7)}`);
   lines.push('');
   lines.push('Findings:');
@@ -251,7 +254,7 @@ export function buildSummaryBody(input: {
       for (const f of input.routedFindings) {
         const loc = f.startLine ? `${f.path}:${f.startLine}` : f.path;
         const label = [f.severity, f.category].filter(Boolean).join(' · ');
-        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.title ? `**${f.title}** ` : ''}${f.message.replace(/\n/g, '\n  ')}`;
+        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.title ? `**${f.title.replace(/\s+/g, ' ')}** ` : ''}${f.message.replace(/\n/g, '\n  ')}`;
         if (size + entry.length + 1 > MAX_SUMMARY_CHARS) continue;
         lines.push(entry);
         size += entry.length + 1;

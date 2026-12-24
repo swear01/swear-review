@@ -79,6 +79,15 @@ describe('runPiReview', () => {
     expect((await result).comments.map((c) => c.title)).toEqual(['High copy']);
   });
 
+  it('limits how many findings of one pass are verified', async () => {
+    const { result, calls } = review((s) => {
+      if (s === 'logic') return JSON.stringify({ findings: Array.from({ length: 40 }, (_, i) => finding(`F${i}`)) });
+      return s === 'verify' ? '{"verdict":"keep","why":"x"}' : s === 'merge' ? '{"groups":[]}' : none;
+    });
+    expect((await result).comments).toHaveLength(15);
+    expect(calls.filter((c) => c.step === 'verify')).toHaveLength(15);
+  });
+
   it('gives each file group its own passes', async () => {
     const { result, calls } = review(() => none, { split: 2 });
     await result;
