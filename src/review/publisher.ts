@@ -254,7 +254,7 @@ export function buildSummaryBody(input: {
       for (const f of input.routedFindings) {
         const loc = f.startLine ? `${f.path}:${f.startLine}` : f.path;
         const label = [f.severity, f.category].filter(Boolean).join(' · ');
-        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.title ? `**${f.title.replace(/\s+/g, ' ')}** ` : ''}${f.message.replace(/\n/g, '\n  ')}`;
+        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.title ? `**${f.title.replace(/\s+/g, ' ').trim()}** ` : ''}${f.message.replace(/\n/g, '\n  ')}`;
         if (size + entry.length + 1 > MAX_SUMMARY_CHARS) continue;
         lines.push(entry);
         size += entry.length + 1;

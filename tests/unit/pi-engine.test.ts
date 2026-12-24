@@ -79,11 +79,22 @@ describe('runPiReview', () => {
     expect((await result).comments.map((c) => c.title)).toEqual(['High copy']);
   });
 
+  it('ignores a background file that links out of the checkout', async () => {
+    mkdirSync(path.join(repo.dir, '.opencodereview'));
+    symlinkSync('/etc/hostname', path.join(repo.dir, '.opencodereview/background.md'));
+    try {
+      expect((await review(() => none).result).status).toBe('complete');
+    } finally {
+      rmSync(path.join(repo.dir, '.opencodereview'), { recursive: true });
+    }
+  });
+
   it('limits how many findings of one pass are verified', async () => {
     const { result, calls } = review((s) => {
       if (s === 'logic') return JSON.stringify({ findings: Array.from({ length: 40 }, (_, i) => finding(`F${i}`)) });
       return s === 'verify' ? '{"verdict":"keep","why":"x"}' : s === 'merge' ? '{"groups":[]}' : none;
     });
+    expect(await result).toMatchObject({ message: expect.stringContaining('25 more reported') });
     expect((await result).comments).toHaveLength(15);
     expect(calls.filter((c) => c.step === 'verify')).toHaveLength(15);
   });
@@ -120,6 +131,8 @@ describe('answer parsing', () => {
     const findings = [{ path: 'a', message: '1' }, { path: 'b', message: '2' }];
     expect(mergeDuplicates(findings, { groups: [[1, 9]] })).toEqual(findings);
     expect(mergeDuplicates(findings, undefined)).toEqual(findings);
+    const mixed = [{ path: 'a', message: '1', category: 'performance', severity: 'high' }, { path: 'a', message: '2', category: 'bug', severity: 'low' }];
+    expect(mergeDuplicates(mixed, { groups: [[1, 2]] })).toEqual([mixed[1]]);
     expect(mergeDuplicates(findings, { groups: [[1, 2], [2, 1]] })).toEqual([findings[0]]);
   });
 });

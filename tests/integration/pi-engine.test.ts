@@ -85,7 +85,9 @@ describe('Pi engine through the worker', () => {
       if (!isLogic(r)) return { text: '{"findings":[]}' };
       const tools = r.body.messages.filter((m) => m.role === 'tool').length;
       if (tools === 0) return { tool: { name: 'read', args: { path: path.join(root, 'secret.txt') } } };
-      if (tools === 1) return { tool: { name: 'read', args: { path: 'src/main.ts' } } };
+      if (tools === 1) return { tool: { name: 'read', args: { file_path: path.join(root, 'secret.txt') } } };
+      if (tools === 2) return { tool: { name: 'grep', args: { pattern: 'SECRET', path: root } } };
+      if (tools === 3) return { tool: { name: 'read', args: { path: 'src/main.ts' } } };
       return { text: findings };
     };
     const { job, github, summary, run: record } = await run();

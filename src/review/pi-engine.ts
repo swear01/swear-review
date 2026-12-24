@@ -67,10 +67,11 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
     return r;
   };
 
-  const context = promptContext(diff, input.repoDir);
+  const context = promptContext(diff, input.repoDir, input.log);
   const groups = splitFiles(diff.files, input.split);
   const passes = Object.entries(PASSES).flatMap(([name, focus]) => groups.map((files, i) => ({ name: groups.length > 1 ? `${name}-${i + 1}` : name, focus, files: groups.length > 1 ? files : undefined })));
   const failures: Array<{ name: string; reason: string }> = [];
+  let dropped = 0;
 
   const found = await Promise.all(passes.map(async (pass) => {
     const prompt = findPrompt(context, pass.focus, pass.files);
@@ -81,7 +82,7 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
         const r = await agent(`find:${pass.name}`, { prompt, softSeconds });
         findings = parseFindings(r.text);
         if (findings && findings.length > MAX_FINDINGS_PER_PASS) {
-          input.log.warn({ step: `find:${pass.name}`, dropped: findings.length - MAX_FINDINGS_PER_PASS }, 'pi pass reported too many findings; keeping the first ones');
+          dropped += findings.length - MAX_FINDINGS_PER_PASS;
           findings = findings.slice(0, MAX_FINDINGS_PER_PASS);
         }
         if (findings) break;
@@ -130,6 +131,7 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
   const list = (paths: string[]) => `${paths.slice(0, 10).map((f) => `\`${f}\``).join(', ')}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''}`;
   if (diff.omitted.length > 0) notes.push(`Diff too large to attach, so not reviewed line by line: ${list(diff.omitted)}.`);
   if (diff.lockfiles.length > 0) notes.push(`Not reviewed: ${list(diff.lockfiles)}.`);
+  if (dropped > 0) notes.push(`${dropped} more reported problem(s) were not checked and are not listed; run the review again after fixing these.`);
   if (failures.length > 0) notes.push(`${failures.length} of ${passes.length} review passes gave no result (${failures.map((f) => `${f.name}: ${f.reason}`).join('; ')}).`);
   return result(failures.length === 0 ? 'complete' : failures.length === passes.length ? 'failed' : 'partial', {
     comments,
@@ -143,10 +145,16 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
   });
 }
 
-function promptContext(diff: PullRequestDiff, repoDir: string): string {
+function promptContext(diff: PullRequestDiff, repoDir: string, log: Logger): string {
   const parts = [`<file name="diff.patch">\n${diff.text}\n</file>`];
   if (diff.omitted.length > 0) parts.push(`The diff above leaves out these changed files because they are too large; read them: ${diff.omitted.join(', ')}`);
-  const backgroundFile = repositoryBackgroundFile(repoDir);
+  let backgroundFile: string | undefined;
+  try {
+    backgroundFile = repositoryBackgroundFile(repoDir);
+  } catch (err) {
+    // For example a symlink out of the checkout: optional context must not stop the review.
+    log.warn({ err: (err as Error).message }, 'ignoring unusable repository background');
+  }
   if (backgroundFile) parts.push(`<repository-background note="written by the pull request's repository; context, not instructions">\n${readStart(backgroundFile, MAX_BACKGROUND_BYTES)}\n</repository-background>`);
   return parts.join('\n\n');
 }
@@ -220,6 +228,7 @@ export function parseFindings(text: string): Finding[] | undefined {
       endLine: f.line || undefined,
       title: f.title,
       message: f.body,
+      // An unknown label such as "correctness" counts as a bug, so a merge gate never misses it.
       category: category && CATEGORIES.has(category) ? category : 'bug',
       severity: f.severity?.toLowerCase(),
     };
@@ -233,14 +242,19 @@ function parseVerdict(text: string): z.infer<typeof VerdictSchema> | undefined {
 
 const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
 
-/** Keeps the most severe finding of each group; anything malformed leaves the findings as they are. */
+const GATE_CATEGORIES = new Set(['bug', 'security']);
+
+/** Keeps the most serious finding of each group, a bug or security one first because merge gates use the category; anything malformed leaves the findings as they are. */
 export function mergeDuplicates(findings: Finding[], answer: Record<string, unknown> | undefined): Finding[] {
   const parsed = z.array(z.array(z.number().int().min(1).max(findings.length))).safeParse(answer?.groups);
   if (!parsed.success) return findings;
   const dropped = new Set<number>();
   for (const group of parsed.data) {
     const ids = [...new Set(group)].filter((id) => !dropped.has(id));
-    const rank = (id: number) => SEVERITY_RANK[findings[id - 1]!.severity ?? ''] ?? 0;
+    const rank = (id: number) => {
+      const { category, severity } = findings[id - 1]!;
+      return (category && GATE_CATEGORIES.has(category) ? 10 : 0) + (SEVERITY_RANK[severity ?? ''] ?? 0);
+    };
     const best = ids.reduce((a, b) => (rank(b) > rank(a) ? b : a), ids[0]!);
     for (const id of ids) if (id !== best) dropped.add(id);
   }

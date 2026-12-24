@@ -268,11 +268,10 @@ export class Worker {
             durationSec,
             counts: publish.counts,
             statusLine: reviewError ? 'incomplete' : gateDecision.conclusion === 'success' ? 'completed' : gateDecision.conclusion,
-            extra: reviewError ?? (ocr.status === 'skipped'
-              ? ocr.message
-              : gateDecision.blocking
-                ? `Blocking categories: ${resolved.gate.block_categories.join(', ')}`
-                : undefined),
+            extra: reviewError ?? ([
+              ocr.status === 'skipped' || ocr.engine === 'pi' ? ocr.message : undefined,
+              gateDecision.blocking ? `Blocking categories: ${resolved.gate.block_categories.join(', ')}` : undefined,
+            ].filter(Boolean).join('\n') || undefined),
           }),
         },
       });

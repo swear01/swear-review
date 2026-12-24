@@ -213,7 +213,9 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: { closing
         limits.closing = true;
         return { block: true, reason: 'Time is up. Do not call tools again. Reply now with the final JSON, using only what you have already established.' };
       }
-      const reason = blockedPath((event.input as { path?: unknown }).path, input.repoDir, input.extraFiles);
+      const args = event.input as Record<string, unknown>;
+      const alias = Object.keys(args).find((key) => key !== 'path' && /path|file|dir/i.test(key));
+      const reason = alias ? `Use "path" instead of "${alias}".` : blockedPath(args.path, input.repoDir, input.extraFiles);
       return reason ? { block: true, reason } : undefined;
     });
     pi.on('turn_end', (event) => {
