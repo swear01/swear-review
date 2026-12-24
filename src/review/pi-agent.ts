@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -27,14 +28,18 @@ const CUT_AFTER_S = 45;
 /** The write-up itself is cut after this. */
 const WRITE_UP_S = 75;
 const NOTES_CHARS = 20_000;
+/** Waits before continuing after a dropped stream or while every key of the gateway is cooling down. */
+const RESUME_WAITS_S = [5, 20, 60];
+/** Errors that waiting does not fix. */
+const PERMANENT_ERROR = /^4(?!08|25|29)\d\d\b/;
 
 export interface PiModelConfig {
   /** Chat-completions URL, or its base URL. */
   url: string;
   model: string;
   apiKey: string;
-  /** Request parameters that turn thinking off for the final write-up. */
-  noThinkingParams: Record<string, unknown>;
+  /** Request parameters that turn thinking off for the final write-up; the next entry is tried when a backend rejects one. */
+  noThinkingParams: Record<string, unknown>[];
 }
 
 export interface PiAgentInput {
@@ -52,6 +57,8 @@ export interface PiAgentResult {
   text: string;
   /** Last provider or session error, when there was one. */
   error?: string;
+  /** How often the conversation continued after a provider error. */
+  resumed?: number;
   /** The time limit ended the investigation. */
   cut: boolean;
   seconds: number;
@@ -79,11 +86,20 @@ export function blockedPath(requested: unknown, repoDir: string, extraFiles: str
   return 'That path is outside the repository under review.';
 }
 
+interface Limits {
+  closing: boolean;
+  writeUp: boolean;
+  /** Parameters that turn thinking off for the backend in use. */
+  noThinking: Record<string, unknown>;
+  /** Whether the latest request carried them. */
+  sentNoThinking?: boolean;
+}
+
 /** One process-wide model connection; every agent gets its own conversation. */
 export class PiAgentRunner {
-  private constructor(private readonly runtime: ModelRuntime, private readonly model: string, private readonly agentDir: string, private readonly noThinkingParams: Record<string, unknown>) {}
+  private constructor(private readonly runtime: ModelRuntime, private readonly model: string, private readonly agentDir: string, private readonly noThinkingParams: Record<string, unknown>[], private readonly resumeWaits: number[]) {}
 
-  static async create(config: PiModelConfig, agentDir: string): Promise<PiAgentRunner> {
+  static async create(config: PiModelConfig, agentDir: string, resumeWaits = RESUME_WAITS_S): Promise<PiAgentRunner> {
     mkdirSync(agentDir, { recursive: true, mode: 0o700 });
     // Pi looks up its own `rg` and `fd` here instead of in the service user's ~/.pi.
     process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -103,7 +119,7 @@ export class PiAgentRunner {
       }],
     });
     await runtime.setRuntimeApiKey(PROVIDER, config.apiKey);
-    return new PiAgentRunner(runtime, config.model, agentDir, config.noThinkingParams);
+    return new PiAgentRunner(runtime, config.model, agentDir, config.noThinkingParams, resumeWaits);
   }
 
   async run(input: PiAgentInput): Promise<PiAgentResult> {
@@ -113,13 +129,13 @@ export class PiAgentRunner {
     const result: PiAgentResult = { text: '', cut: false, seconds: 0, turns: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 };
     const model = this.runtime.getModel(PROVIDER, this.model);
     if (!model) throw new Error(`Pi model ${this.model} is not registered`);
-    const limits = { closing: false, writeUp: false };
+    const limits: Limits = { closing: false, writeUp: false, noThinking: this.noThinkingParams[0] ?? {} };
     const settingsManager = SettingsManager.inMemory({});
     const resourceLoader = new DefaultResourceLoader({
       cwd: input.repoDir, agentDir: this.agentDir, settingsManager,
       // The checkout is untrusted: load no extension, skill, prompt or AGENTS.md from it.
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      extensionFactories: [timeLimit(input, elapsed, limits, this.noThinkingParams)],
+      extensionFactories: [timeLimit(input, elapsed, limits)],
     });
     await resourceLoader.reload();
     const { session } = await createAgentSession({
@@ -131,7 +147,8 @@ export class PiAgentRunner {
 
     let partial: unknown;
     session.subscribe((event) => {
-      if (event.type === 'message_update') partial = event.message;
+      // A rejected request also updates the message, but with nothing in it; keep the last real notes.
+      if (event.type === 'message_update' && textOf(event.message)) partial = event.message;
       if (event.type === 'tool_execution_start') result.toolCalls++;
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         const usage = event.message.usage;
@@ -149,17 +166,35 @@ export class PiAgentRunner {
       // The signal may have fired while the session was being created, before the listener existed.
       input.signal?.throwIfAborted();
       await session.prompt(input.prompt);
+      for (const wait of this.resumeWaits) {
+        input.signal?.throwIfAborted();
+        if (!result.error || result.cut || PERMANENT_ERROR.test(result.error) || elapsed() + wait > input.softSeconds - CLOSING_MARGIN_S) break;
+        await sleep(wait * 1000, undefined, { signal: input.signal });
+        result.resumed = (result.resumed ?? 0) + 1;
+        result.error = undefined;
+        await session.prompt(`The connection failed during your last step. Your unfinished notes:\n${textOf(partial)}\n\nContinue from there.`);
+      }
       clearTimeout(cut);
       input.signal?.throwIfAborted();
       result.text = answerOf(session);
-      if (!result.text.includes('}') && !result.error) {
+      // A gateway can move the conversation to another provider when a key runs out of quota, and
+      // that provider may reject the parameters that turned thinking off on the first one.
+      const rejected = () => limits.sentNoThinking === true && /^400\b/.test(result.error ?? '');
+      const variants = rejected() ? this.noThinkingParams.slice(1) : this.noThinkingParams;
+      if (!result.text.includes('}') && (!result.error || rejected())) {
         // The step was cut mid-thought. Its notes already hold the conclusions; writing them up needs no more thinking.
         result.cut = true;
         limits.closing = limits.writeUp = true;
+        const notes = textOf(partial);
         writeUp = setTimeout(abort, WRITE_UP_S * 1000);
-        await session.prompt(`Time is up. Your unfinished notes:\n${textOf(partial)}\n\nReply now with only the final JSON in the format asked for. Include only what these notes and your earlier steps established: at most 8 findings, the most important first, each body under 100 words. Do not call tools.`);
-        input.signal?.throwIfAborted();
-        result.text = answerOf(session);
+        for (const variant of variants) {
+          limits.noThinking = variant;
+          result.error = undefined;
+          await session.prompt(`Time is up. Your unfinished notes:\n${notes}\n\nReply now with only the final JSON in the format asked for. Include only what these notes and your earlier steps established: at most 8 findings, the most important first, each body under 100 words. Do not call tools.`);
+          input.signal?.throwIfAborted();
+          result.text = answerOf(session);
+          if (!rejected()) break;
+        }
       }
       return result;
     } finally {
@@ -184,7 +219,7 @@ function answerOf(session: AgentSession): string {
 }
 
 /** Keeps every step short enough that the agent can still answer at its soft time limit. */
-function timeLimit(input: PiAgentInput, elapsed: () => number, limits: { closing: boolean; writeUp: boolean }, noThinkingParams: Record<string, unknown>) {
+function timeLimit(input: PiAgentInput, elapsed: () => number, limits: Limits) {
   const sessionId = randomUUID();
   let cuts = 0;
   return (pi: ExtensionAPI): void => {
@@ -196,6 +231,7 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: { closing
     });
     pi.on('before_provider_request', (event) => {
       const payload = { ...(event.payload as Record<string, unknown>) };
+      limits.sentNoThinking = false;
       const left = input.softSeconds - elapsed();
       const closingBefore = limits.closing;
       if (left < CLOSING_MARGIN_S) limits.closing = true;
@@ -204,7 +240,8 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: { closing
         : Math.max(MIN_STEP_TOKENS, Math.min(MAX_STEP_TOKENS, Math.round(left * TOKENS_PER_SECOND)));
       if (limits.writeUp || (closingBefore && cuts > 0)) {
         delete payload.reasoning_effort;
-        Object.assign(payload, noThinkingParams);
+        Object.assign(payload, limits.noThinking);
+        limits.sentNoThinking = true;
       }
       return payload;
     });

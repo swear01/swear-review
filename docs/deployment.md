@@ -42,9 +42,22 @@ requests per PR.
 - `pi.no_thinking_params` must really turn thinking off, or a pass that runs out
   of time thinks until it is cut and gives no result. Backends differ: behind a
   gateway that spreads sessions over several providers, send the same request with
-  a dozen new session IDs and check that none returns `reasoning_content`. For a
-  CLIProxyAPI gateway, use `{ thinking: { type: disabled }, reasoning_effort: "off" }`:
-  one of its providers ignored `thinking` alone.
+  a dozen new session IDs and check that none returns `reasoning_content`. One
+  provider can also reject what another needs, so list alternatives; the next one
+  is used after an HTTP 400. For our CLIProxyAPI gateway:
+
+  ```yaml
+  pi:
+    no_thinking_params:
+      - { thinking: { type: disabled }, reasoning_effort: "off" }
+      - { thinking: { type: disabled }, reasoning_effort: none }   # OpenRouter
+  ```
+
+- Several API keys: let the gateway hold them. When a key runs out of quota in
+  the middle of a review, CLIProxyAPI repeats the request with the next key and
+  the conversation continues. After a dropped stream, or while every key is cooling
+  down, a pass waits 5, 20, then 60 seconds and continues while its time allows. When every key is exhausted, the review fails with
+  the provider's error; it never counts as reviewed.
 
 To go back to OCR, set `review.engine: ocr` and restart the service.
 

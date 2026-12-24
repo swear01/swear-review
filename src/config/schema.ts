@@ -129,7 +129,7 @@ const OcrConfigSchema = z
   .default({ version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} });
 
 const RESERVED_REQUEST_KEYS = ['model', 'messages', 'tools', 'stream', 'max_tokens'];
-const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: { thinking: { type: 'disabled' } } as Record<string, unknown> };
+const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: [{ thinking: { type: 'disabled' } }] as Record<string, unknown>[] };
 
 const PiConfigSchema = z
   .object({
@@ -141,10 +141,12 @@ const PiConfigSchema = z
     split: z.number().int().min(1).max(4).default(PI_DEFAULTS.split),
     /**
      * Request parameters that turn thinking off when a pass that ran out of time writes up its notes.
-     * A backend that ignores them keeps thinking and the pass can end without a result.
+     * The next entry is tried when a backend answers 400. A backend that ignores them keeps thinking
+     * and the pass can end without a result.
      */
-    no_thinking_params: z.record(z.string(), z.unknown())
-      .refine((params) => !RESERVED_REQUEST_KEYS.some((key) => key in params), `no_thinking_params must not set ${RESERVED_REQUEST_KEYS.join(', ')}`)
+    no_thinking_params: z.array(z.record(z.string(), z.unknown())
+      .refine((params) => !RESERVED_REQUEST_KEYS.some((key) => key in params), `no_thinking_params must not set ${RESERVED_REQUEST_KEYS.join(', ')}`))
+      .min(1)
       .default(() => structuredClone(PI_DEFAULTS.no_thinking_params)),
   })
   .default(() => structuredClone(PI_DEFAULTS));
