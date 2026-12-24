@@ -454,6 +454,7 @@ export class Worker {
       findSeconds: resolved.pi.find_seconds,
       verifySeconds: resolved.pi.verify_seconds,
       split: resolved.pi.split,
+      blockCategories: resolved.gate.block_categories,
       signal: ac.signal,
       log,
     });

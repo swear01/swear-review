@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Finding, OcrResult } from '../types.js';
 import type { Logger } from '../util/logger.js';
+import { KNOWN_CATEGORIES } from '../config/schema.js';
 import { repositoryBackgroundFile } from './ocr-runner.js';
 import { PI_VERSION, type PiAgentInput, type PiAgentResult } from './pi-agent.js';
 import { readPullRequestDiff, splitFiles, type PullRequestDiff } from './pi-diff.js';
@@ -29,7 +30,7 @@ const FindingSchema = z.object({
   body: z.string().min(1),
 });
 const VerdictSchema = z.object({ verdict: z.enum(['keep', 'drop']), why: z.string().optional().catch(undefined) });
-const CATEGORIES = new Set(['bug', 'security', 'performance', 'maintainability', 'test', 'style', 'documentation', 'other']);
+const CATEGORIES = new Set<string>(KNOWN_CATEGORIES);
 
 export interface PiEngineInput {
   runner: { run(input: PiAgentInput): Promise<PiAgentResult> };
@@ -42,6 +43,8 @@ export interface PiEngineInput {
   findSeconds: number;
   verifySeconds: number;
   split: number;
+  /** Categories a merge gate blocks on; duplicates keep a finding in one of these. */
+  blockCategories: string[];
   signal?: AbortSignal;
   log: Logger;
 }
@@ -120,7 +123,7 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
   if (comments.length > 1) {
     try {
       const r = await agent('merge', { prompt: mergePrompt(comments), softSeconds: MERGE_SECONDS, tools: false, thinking: 'low' });
-      comments = mergeDuplicates(comments, parseJson(r.text, 'groups'));
+      comments = mergeDuplicates(comments, parseJson(r.text, 'groups'), input.blockCategories);
     } catch (err) {
       input.signal?.throwIfAborted();
       input.log.warn({ err: (err as Error).message }, 'pi duplicate merge failed; keeping every finding');
@@ -242,10 +245,8 @@ function parseVerdict(text: string): z.infer<typeof VerdictSchema> | undefined {
 
 const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
 
-const GATE_CATEGORIES = new Set(['bug', 'security']);
-
-/** Keeps the most serious finding of each group, a bug or security one first because merge gates use the category; anything malformed leaves the findings as they are. */
-export function mergeDuplicates(findings: Finding[], answer: Record<string, unknown> | undefined): Finding[] {
+/** Keeps the most serious finding of each group, one that a merge gate blocks on first; anything malformed leaves the findings as they are. */
+export function mergeDuplicates(findings: Finding[], answer: Record<string, unknown> | undefined, blockCategories: string[]): Finding[] {
   const parsed = z.array(z.array(z.number().int().min(1).max(findings.length))).safeParse(answer?.groups);
   if (!parsed.success) return findings;
   const dropped = new Set<number>();
@@ -253,7 +254,7 @@ export function mergeDuplicates(findings: Finding[], answer: Record<string, unkn
     const ids = [...new Set(group)].filter((id) => !dropped.has(id));
     const rank = (id: number) => {
       const { category, severity } = findings[id - 1]!;
-      return (category && GATE_CATEGORIES.has(category) ? 10 : 0) + (SEVERITY_RANK[severity ?? ''] ?? 0);
+      return (category && blockCategories.some((c) => c.toLowerCase() === category) ? 10 : 0) + (SEVERITY_RANK[severity ?? ''] ?? 0);
     };
     const best = ids.reduce((a, b) => (rank(b) > rank(a) ? b : a), ids[0]!);
     for (const id of ids) if (id !== best) dropped.add(id);

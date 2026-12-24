@@ -30,7 +30,7 @@ function review(answer: (step: string, input: PiAgentInput) => string | Error, e
   };
   const result = runPiReview({
     runner, repoDir: repo.dir, workspaceDir, baseSha: extra.baseSha ?? repo.baseSha, headSha: repo.headSha, model: 'm', gitEnv: process.env,
-    findSeconds: 100, verifySeconds: 20, split: extra.split ?? 1, signal: extra.signal, log: createLogger('silent'),
+    findSeconds: 100, verifySeconds: 20, split: extra.split ?? 1, blockCategories: ['bug', 'security'], signal: extra.signal, log: createLogger('silent'),
   });
   return { result, calls };
 }
@@ -129,11 +129,12 @@ describe('answer parsing', () => {
 
   it('ignores malformed duplicate groups', () => {
     const findings = [{ path: 'a', message: '1' }, { path: 'b', message: '2' }];
-    expect(mergeDuplicates(findings, { groups: [[1, 9]] })).toEqual(findings);
-    expect(mergeDuplicates(findings, undefined)).toEqual(findings);
+    expect(mergeDuplicates(findings, { groups: [[1, 9]] }, ['bug'])).toEqual(findings);
+    expect(mergeDuplicates(findings, undefined, ['bug'])).toEqual(findings);
     const mixed = [{ path: 'a', message: '1', category: 'performance', severity: 'high' }, { path: 'a', message: '2', category: 'bug', severity: 'low' }];
-    expect(mergeDuplicates(mixed, { groups: [[1, 2]] })).toEqual([mixed[1]]);
-    expect(mergeDuplicates(findings, { groups: [[1, 2], [2, 1]] })).toEqual([findings[0]]);
+    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['bug'])).toEqual([mixed[1]]);
+    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['performance'])).toEqual([mixed[0]]);
+    expect(mergeDuplicates(findings, { groups: [[1, 2], [2, 1]] }, ['bug'])).toEqual([findings[0]]);
   });
 });
 

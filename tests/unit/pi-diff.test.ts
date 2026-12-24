@@ -47,6 +47,15 @@ describe('readPullRequestDiff', () => {
     expect(diff.text).toContain('small');
   });
 
+  it('leaves out only an enormous one-line file', async () => {
+    const base = commit();
+    write('bundle.js', 'x'.repeat(3 * 1024 * 1024));
+    write('a.ts', 'kept\n'.repeat(50));
+    const diff = await readPullRequestDiff({ repoDir: dir, baseSha: base, headSha: commit(), env: process.env });
+    expect(diff.omitted).toEqual(['bundle.js']);
+    expect(diff.text).toContain('kept');
+  });
+
   it('has nothing to review when only a lockfile changed', async () => {
     const base = commit();
     write('yarn.lock', 'x\n');
