@@ -31,7 +31,7 @@ const NOTES_CHARS = 20_000;
 /** Waits before continuing after a dropped stream or while every key of the gateway is cooling down. */
 const RESUME_WAITS_S = [5, 20, 60];
 /** Errors that waiting does not fix. */
-const PERMANENT_ERROR = /^(400|401|403|404|413)\b/;
+const PERMANENT_ERROR = /^4(?!08|25|29)\d\d\b/;
 
 export interface PiModelConfig {
   /** Chat-completions URL, or its base URL. */
@@ -91,6 +91,7 @@ interface Limits {
   writeUp: boolean;
   /** Parameters that turn thinking off for the backend in use. */
   noThinking: Record<string, unknown>;
+  /** Whether the latest request carried them. */
   sentNoThinking?: boolean;
 }
 
@@ -146,7 +147,8 @@ export class PiAgentRunner {
 
     let partial: unknown;
     session.subscribe((event) => {
-      if (event.type === 'message_update') partial = event.message;
+      // A rejected request also updates the message, but with nothing in it; keep the last real notes.
+      if (event.type === 'message_update' && textOf(event.message)) partial = event.message;
       if (event.type === 'tool_execution_start') result.toolCalls++;
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         const usage = event.message.usage;
@@ -229,6 +231,7 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: Limits) {
     });
     pi.on('before_provider_request', (event) => {
       const payload = { ...(event.payload as Record<string, unknown>) };
+      limits.sentNoThinking = false;
       const left = input.softSeconds - elapsed();
       const closingBefore = limits.closing;
       if (left < CLOSING_MARGIN_S) limits.closing = true;

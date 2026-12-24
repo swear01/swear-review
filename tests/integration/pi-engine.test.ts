@@ -148,7 +148,9 @@ describe('Pi engine through the worker', () => {
       if (mode === 'cut step') config.pi.find_seconds = 5; // closing from the first step
     });
     expect(job.status).toBe('completed');
-    expect(requests.filter(isLogic).map((r) => r.body.reasoning_effort).slice(-2)).toEqual(['off', 'none']);
+    const logic = requests.filter(isLogic);
+    expect(logic.map((r) => r.body.reasoning_effort).slice(-2)).toEqual(['off', 'none']);
+    expect(logic.at(-1)!.text).toMatch(/Your unfinished notes:\\nNOTE-44/);
     expect(github.callsTo('pulls.createReview')).toHaveLength(1);
   }, 90_000);
 
