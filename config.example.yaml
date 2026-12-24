@@ -48,9 +48,10 @@ pi:
   # Split the changed files among more agents (1-4)
   split: 1
   # Parameters that turn thinking off for the final write-up after a timeout.
+  # The next entry is tried when a backend rejects one with HTTP 400.
   # Check them against every backend behind a gateway; see docs/deployment.md.
   no_thinking_params:
-    thinking: { type: disabled }
+    - { thinking: { type: disabled } }
 
 llm:
   url: "https://opencode.ai/zen/go/v1/chat/completions"

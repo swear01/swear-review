@@ -10,7 +10,7 @@ import { createHarness, prEventPayload, waitFor } from '../helpers/harness.js';
 import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
 
 interface ModelRequest { headers: IncomingMessage['headers']; body: { messages: Array<{ role: string; content: unknown }>; max_tokens: number; reasoning_effort?: string; thinking?: { type: string } }; text: string }
-type Reply = { status: number } | { hang: true } | { text?: string; thinking?: string; finish?: string; tool?: { name: string; args: unknown } };
+type Reply = { status: number } | { hang: true } | { drop: string } | { text?: string; thinking?: string; finish?: string; tool?: { name: string; args: unknown } };
 
 let repo: LocalRepo;
 let root: string;
@@ -34,6 +34,7 @@ beforeEach(async () => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (delta: unknown, finish: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
       if ('hang' in r) { send({ role: 'assistant', reasoning_content: 'still thinking' }); return; }
+      if ('drop' in r) { send({ role: 'assistant', reasoning_content: r.drop }); res.end('data: {"error":{"message":"unexpected EOF","type":"server_error"}}\n\n'); return; }
       if (r.thinking) send({ role: 'assistant', reasoning_content: r.thinking });
       if (r.text) send({ role: 'assistant', content: r.text });
       if (r.tool) send({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: r.tool.name, arguments: JSON.stringify(r.tool.args) } }] });
@@ -125,13 +126,47 @@ describe('Pi engine through the worker', () => {
       if (!isLogic(r)) return { text: isVerify(r) ? '{"verdict":"keep","why":"x"}' : '{"findings":[]}' };
       return r.text.includes('Time is up') ? { text: findings } : { thinking: 'NOTE-43', text: 'I will look further.' };
     };
-    const { job, github } = await run((config) => { config.pi.no_thinking_params = { thinking: { type: 'disabled' }, reasoning_effort: 'off' }; });
+    const { job, github } = await run((config) => { config.pi.no_thinking_params = [{ thinking: { type: 'disabled' }, reasoning_effort: 'off' }]; });
     expect(job.status).toBe('completed');
     const logic = requests.filter(isLogic);
     expect(logic).toHaveLength(2);
     expect(logic[0]!.body).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'high' });
     expect(logic[1]!.body).toMatchObject({ thinking: { type: 'disabled' }, reasoning_effort: 'off' });
     expect(logic[1]!.text).toContain('NOTE-43');
+    expect(github.callsTo('pulls.createReview')).toHaveLength(1);
+  }, 90_000);
+
+  it.each(['write-up', 'cut step'])('tries the next no-thinking parameters when a backend rejects the first (%s)', async (mode) => {
+    reply = (r) => {
+      if (!isLogic(r)) return { text: isVerify(r) ? '{"verdict":"keep","why":"x"}' : '{"findings":[]}' };
+      if (r.body.reasoning_effort === 'off') return { status: 400 };
+      if (r.body.reasoning_effort === 'none') return { text: findings };
+      return mode === 'write-up' ? { thinking: 'NOTE-44', text: 'I will look further.' } : { thinking: 'NOTE-44', finish: 'length' };
+    };
+    const { job, github } = await run((config) => {
+      config.pi.no_thinking_params = [{ reasoning_effort: 'off' }, { reasoning_effort: 'none' }];
+      if (mode === 'cut step') config.pi.find_seconds = 5; // closing from the first step
+    });
+    expect(job.status).toBe('completed');
+    expect(requests.filter(isLogic).map((r) => r.body.reasoning_effort).slice(-2)).toEqual(['off', 'none']);
+    expect(github.callsTo('pulls.createReview')).toHaveLength(1);
+  }, 90_000);
+
+  it('continues the same conversation after the connection drops mid-answer', async () => {
+    let dropped = false;
+    reply = (r) => {
+      if (!isLogic(r)) return { text: isVerify(r) ? '{"verdict":"keep","why":"x"}' : '{"findings":[]}' };
+      if (!r.body.messages.some((m) => m.role === 'tool')) return { tool: { name: 'read', args: { path: 'src/main.ts' } } };
+      if (dropped) return { text: findings };
+      dropped = true;
+      return { drop: 'NOTE-45' };
+    };
+    const { job, github } = await run();
+    expect(job.status).toBe('completed');
+    const logic = requests.filter(isLogic);
+    expect(new Set(logic.map((r) => r.headers['x-opencode-session'])).size).toBe(1);
+    expect(logic.at(-1)!.text).toContain('NOTE-45');
+    expect(logic.at(-1)!.body.messages.some((m) => m.role === 'tool')).toBe(true);
     expect(github.callsTo('pulls.createReview')).toHaveLength(1);
   }, 90_000);
 
