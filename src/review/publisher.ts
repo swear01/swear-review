@@ -3,6 +3,7 @@ import type { JobRecord, ReviewMode, Finding } from '../types.js';
 import { buildCommentBody, findingToInlineComment, postInlineComments, type PublishedInlineComment } from '../github/reviews.js';
 import { upsertStickySummary } from '../github/comments.js';
 import { fingerprintFinding, isDuplicate, type PublishedCommentRow } from './dedup.js';
+import { engineLine } from '../github/checks.js';
 import { countByCategory } from '../gate/policy.js';
 import { ReviewError } from '../util/errors.js';
 import type { OcrResult } from '../types.js';
@@ -120,6 +121,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
     batchSize: config.publication.comment_batch_size,
     mode: input.mode,
     ocrVersion: ocr.ocrVersion ?? config.ocr.version,
+    engine: ocr.engine,
     model: ocr.model ?? config.llm.model,
   });
 
@@ -160,6 +162,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
       mode: input.mode,
       model: ocr.model ?? config.llm.model,
       ocrVersion: ocr.ocrVersion ?? config.ocr.version,
+      engine: ocr.engine,
       headSha: job.head_sha,
       counts,
       total: findings.length,
@@ -167,7 +170,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
       routedToSummary: routedToSummary.length,
       routedFindings: routedToSummary.map((r) => r.finding),
       status: input.reviewError ? 'Failed' : 'Completed',
-      statusDetail: input.reviewError ?? (ocr.status === 'skipped' ? ocr.message : undefined),
+      statusDetail: input.reviewError ?? (ocr.status === 'skipped' || ocr.engine === 'pi' ? ocr.message : undefined),
       gateMode: input.gateMode,
       blocking: input.blocking,
       blockReason: input.blockReason,
@@ -209,6 +212,7 @@ export function buildSummaryBody(input: {
   mode: ReviewMode;
   model: string;
   ocrVersion: string;
+  engine?: 'pi';
   headSha: string;
   counts: Record<string, number>;
   total: number;
@@ -224,7 +228,7 @@ export function buildSummaryBody(input: {
   const lines: string[] = [];
   lines.push(`Mode: ${input.mode === 'full' ? 'Full PR' : 'Incremental'}`);
   lines.push(`Model: ${input.model}`);
-  lines.push(`OCR: ${input.ocrVersion}`);
+  lines.push(engineLine(input.ocrVersion, input.engine));
   lines.push(`Commit: ${input.headSha.slice(0, 7)}`);
   lines.push('');
   lines.push('Findings:');
@@ -250,7 +254,7 @@ export function buildSummaryBody(input: {
       for (const f of input.routedFindings) {
         const loc = f.startLine ? `${f.path}:${f.startLine}` : f.path;
         const label = [f.severity, f.category].filter(Boolean).join(' · ');
-        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.message.replace(/\n/g, '\n  ')}`;
+        const entry = `- \`${loc}\`${label ? ` _(${label})_` : ''} — ${f.title ? `**${f.title.replace(/\s+/g, ' ').trim()}** ` : ''}${f.message.replace(/\n/g, '\n  ')}`;
         if (size + entry.length + 1 > MAX_SUMMARY_CHARS) continue;
         lines.push(entry);
         size += entry.length + 1;

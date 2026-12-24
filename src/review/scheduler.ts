@@ -290,8 +290,9 @@ export class Scheduler {
           `Last successful review (any): ${prRow?.last_successful_review_sha ? `\`${prRow.last_successful_review_sha.slice(0, 7)}\`` : '—'}`,
           `Current job status: ${latestJob?.status ?? 'none'}`,
           `Gate mode: ${resolved.gate.mode}${repoState.ruleset_state !== 'unmanaged' ? ` (ruleset: ${repoState.ruleset_state})` : ''}`,
-          `OCR version: ${resolved.ocr.version}`,
-          `Concurrency: ${resolved.ocr.concurrency}`,
+          ...(resolved.review.engine === 'pi'
+            ? ['Engine: Pi']
+            : [`OCR version: ${resolved.ocr.version}`, `Concurrency: ${resolved.ocr.concurrency}`]),
           `Model: ${resolved.llm.model}`,
         ];
         await postReply(octokit, this.ctx.log, { owner, repo: name, prNumber, body: lines.join('\n') });

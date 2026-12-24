@@ -1,0 +1,157 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { blockedPath, type PiAgentInput, type PiAgentResult } from '../../src/review/pi-agent.js';
+import { mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
+import { createLogger } from '../../src/util/logger.js';
+import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
+
+let repo: LocalRepo;
+let workspaceDir: string;
+beforeAll(() => { repo = createLocalRepo(); });
+afterAll(() => cleanupLocalRepo(repo));
+beforeEach(() => { workspaceDir = mkdtempSync(path.join(tmpdir(), 'swear-pi-')); });
+afterEach(() => rmSync(workspaceDir, { recursive: true, force: true }));
+
+const finding = (title: string, extra: Record<string, unknown> = {}) => ({ path: 'src/main.ts', line: 9, severity: 'high', category: 'bug', title, body: `${title} body`, ...extra });
+const step = (prompt: string) => prompt.includes('### Finding') ? 'verify' : prompt.includes('Group the ones') ? 'merge'
+  : prompt.includes('wrong results') ? 'logic' : prompt.includes('state over time') ? 'state' : 'contract';
+
+function review(answer: (step: string, input: PiAgentInput) => string | Error, extra: { split?: number; signal?: AbortSignal; baseSha?: string } = {}) {
+  const calls: Array<{ step: string; input: PiAgentInput }> = [];
+  const runner = {
+    async run(input: PiAgentInput): Promise<PiAgentResult> {
+      calls.push({ step: step(input.prompt), input });
+      const text = answer(step(input.prompt), input);
+      if (text instanceof Error) throw text;
+      return { text, cut: false, seconds: 1, turns: 1, toolCalls: 0, inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  const result = runPiReview({
+    runner, repoDir: repo.dir, workspaceDir, baseSha: extra.baseSha ?? repo.baseSha, headSha: repo.headSha, model: 'm', gitEnv: process.env,
+    findSeconds: 100, verifySeconds: 20, split: extra.split ?? 1, blockCategories: ['bug', 'security'], signal: extra.signal, log: createLogger('silent'),
+  });
+  return { result, calls };
+}
+const none = '{"findings":[]}';
+
+describe('runPiReview', () => {
+  it('keeps confirmed findings and drops refuted ones', async () => {
+    const { result } = review((s, input) => {
+      if (s === 'logic') return `Here it is:\n\`\`\`json\n${JSON.stringify({ findings: [finding('Real {brace}'), finding('Wrong')] })}\n\`\`\``;
+      if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', why: 'src/main.ts:9' });
+      return none;
+    });
+    expect(await result).toMatchObject({ status: 'complete', engine: 'pi', comments: [{ path: 'src/main.ts', startLine: 9, title: 'Real {brace}', category: 'bug', severity: 'high' }] });
+  });
+
+  it('keeps a finding when its verification fails or gives no verdict', async () => {
+    const { result } = review((s, input) => {
+      if (s === 'logic') return JSON.stringify({ findings: [finding('A'), finding('B')] });
+      if (s === 'verify') return input.prompt.includes('A body') ? new Error('gateway down') : 'I am not sure';
+      return s === 'merge' ? '{"groups":[]}' : none;
+    });
+    expect((await result).comments.map((c) => c.title)).toEqual(['A', 'B']);
+  });
+
+  it('retries a pass once with half the time and then succeeds', async () => {
+    let tries = 0;
+    const { result, calls } = review((s) => (s === 'state' && ++tries === 1 ? 'thinking...' : none));
+    expect((await result).status).toBe('complete');
+    expect(calls.filter((c) => c.step === 'state').map((c) => c.input.softSeconds)).toEqual([100, 50]);
+  });
+
+  it('reports a pass without a result as partial, never as a clean review', async () => {
+    const { result } = review((s) => (s === 'state' ? new Error('HTTP 429') : none));
+    expect(await result).toMatchObject({ status: 'partial', coverage: { selected: 3, completed: 2, failed: 1 }, message: expect.stringContaining('state: HTTP 429') });
+    const all = review(() => 'nothing useful');
+    expect((await all.result).status).toBe('failed');
+  });
+
+  it('merges duplicates found by different passes', async () => {
+    const { result } = review((s) => {
+      if (s === 'logic') return JSON.stringify({ findings: [finding('Low copy', { severity: 'low' })] });
+      if (s === 'contract') return JSON.stringify({ findings: [finding('High copy')] });
+      if (s === 'verify') return '{"verdict":"keep","why":"x"}';
+      return s === 'merge' ? '{"groups":[[1,2]]}' : none;
+    });
+    expect((await result).comments.map((c) => c.title)).toEqual(['High copy']);
+  });
+
+  it('ignores a background file that links out of the checkout', async () => {
+    mkdirSync(path.join(repo.dir, '.opencodereview'));
+    symlinkSync('/etc/hostname', path.join(repo.dir, '.opencodereview/background.md'));
+    try {
+      expect((await review(() => none).result).status).toBe('complete');
+    } finally {
+      rmSync(path.join(repo.dir, '.opencodereview'), { recursive: true });
+    }
+  });
+
+  it('limits how many findings of one pass are verified', async () => {
+    const { result, calls } = review((s) => {
+      if (s === 'logic') return JSON.stringify({ findings: Array.from({ length: 40 }, (_, i) => finding(`F${i}`)) });
+      return s === 'verify' ? '{"verdict":"keep","why":"x"}' : s === 'merge' ? '{"groups":[]}' : none;
+    });
+    expect(await result).toMatchObject({ message: expect.stringContaining('25 more reported') });
+    expect((await result).comments).toHaveLength(15);
+    expect(calls.filter((c) => c.step === 'verify')).toHaveLength(15);
+  });
+
+  it('gives each file group its own passes', async () => {
+    const { result, calls } = review(() => none, { split: 2 });
+    await result;
+    expect(calls).toHaveLength(3); // one changed file cannot be split
+  });
+
+  it('skips an empty range without calling the model', async () => {
+    const { result, calls } = review(() => none, { baseSha: repo.headSha });
+    expect((await result).status).toBe('skipped');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('stops when the review is cancelled', async () => {
+    const ac = new AbortController();
+    const { result } = review(() => { ac.abort(); return new Error('aborted'); }, { signal: ac.signal });
+    await expect(result).rejects.toThrow();
+  });
+});
+
+describe('answer parsing', () => {
+  it('uses the last matching object and rejects unusable answers', () => {
+    expect(parseJson('draft {"findings":[1]} final {"findings":[2]} done}', 'findings')).toEqual({ findings: [2] });
+    expect(parseFindings('no json')).toBeUndefined();
+    expect(parseFindings('{"findings":"none"}')).toBeUndefined();
+    expect(parseFindings('{"findings":[{"title":"no path"}]}')).toBeUndefined();
+    expect(parseFindings('{"findings":[{"path":"./a.ts","line":"12","category":"odd","body":"b"}]}')).toMatchObject([{ path: 'a.ts', startLine: 12, category: 'bug' }]);
+  });
+
+  it('ignores malformed duplicate groups', () => {
+    const findings = [{ path: 'a', message: '1' }, { path: 'b', message: '2' }];
+    expect(mergeDuplicates(findings, { groups: [[1, 9]] }, ['bug'])).toEqual(findings);
+    expect(mergeDuplicates(findings, undefined, ['bug'])).toEqual(findings);
+    const mixed = [{ path: 'a', message: '1', category: 'performance', severity: 'high' }, { path: 'a', message: '2', category: 'bug', severity: 'low' }];
+    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['bug'])).toEqual([mixed[1]]);
+    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['performance'])).toEqual([mixed[0]]);
+    expect(mergeDuplicates(findings, { groups: [[1, 2], [2, 1]] }, ['bug'])).toEqual([findings[0]]);
+  });
+});
+
+describe('blockedPath', () => {
+  it('allows only the checkout and the listed files, and resolves symlinks', () => {
+    const root = realpathSync(workspaceDir);
+    const checkout = path.join(root, 'repo');
+    const sibling = path.join(root, 'repo-other');
+    mkdirSync(path.join(checkout, 'src'), { recursive: true });
+    mkdirSync(sibling);
+    writeFileSync(path.join(checkout, 'src/a.ts'), '');
+    writeFileSync(path.join(root, 'secret.env'), 'KEY=1');
+    writeFileSync(path.join(root, 'review.diff'), '');
+    symlinkSync(path.join(root, 'secret.env'), path.join(checkout, 'link.txt'));
+    symlinkSync(root, path.join(checkout, 'linkdir'));
+    const check = (p: unknown) => blockedPath(p, checkout, [path.join(root, 'review.diff')]);
+    for (const ok of [undefined, '.', 'src/a.ts', path.join(checkout, 'src'), path.join(root, 'review.diff')]) expect(check(ok)).toBeUndefined();
+    for (const bad of ['..', '../secret.env', '../repo-other', '/etc/passwd', '~/.ssh', '@/etc/passwd', 'link.txt', 'linkdir', 'linkdir/secret.env', 'missing.ts', 42]) expect(check(bad), String(bad)).toBeTypeOf('string');
+  });
+});

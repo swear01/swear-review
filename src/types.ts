@@ -62,9 +62,11 @@ export interface OcrFailure {
   reason?: string;
 }
 
-/** Parsed + validated OCR review result (see tests/fixtures/). */
+/** Review result: parsed + validated OCR output (see tests/fixtures/), or the Pi engine's result in the same shape. */
 export interface OcrResult {
   status: string;
+  /** Engine that produced the result; absent = OCR. */
+  engine?: 'pi';
   model?: string;
   message?: string;
   summary?: {
@@ -77,6 +79,7 @@ export interface OcrResult {
   };
   comments: Finding[];
   sessionId?: string;
+  /** OCR release, or the Pi engine's version label. */
   ocrVersion?: string;
   configuredConcurrency?: number;
   /** Every failed logical provider request exhausted retries on HTTP 429. */

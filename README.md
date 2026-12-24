@@ -142,6 +142,7 @@ Important defaults:
 review:
   auto: true
   default_mode: full
+  engine: ocr           # ocr | pi, see "Review engines"
   review_drafts: false
   triggers:
     opened: true
@@ -155,6 +156,11 @@ ocr:
   timeout_minutes: 15   # per-task deadline is this x review rounds
   # effort: medium      # low | medium | high = 1 | 2 | 3 review rounds
   hard_timeout_minutes: 45
+
+pi:                     # used when the engine is pi
+  find_seconds: 240
+  verify_seconds: 75
+  split: 1
 
 publication:
   deduplicate: true
@@ -208,6 +214,35 @@ repositories:
     review:
       auto: false
 ```
+
+### Review engines
+
+`review.engine` selects the engine, globally or per repository
+(`repositories."owner/repo".review.engine`), so one repository can try `pi`
+while the others stay on `ocr`.
+
+- **`ocr`** (default) — Alibaba Open Code Review, run as one process per PR.
+- **`pi`** — read-only [Pi](https://github.com/earendil-works/pi) agents inside
+  the service process. Three agents read the checkout in parallel for wrong
+  results, state over time, and broken contracts. A separate agent then tries to
+  refute each finding, and a last step merges duplicates.
+
+The Pi engine:
+
+- reviews documentation too, so a docs-only PR is not `skipped`;
+- stops each pass near `pi.find_seconds` and has it answer from its notes. A pass
+  without an answer is retried once; if that fails, the review is incomplete and
+  the check fails like a partial OCR run;
+- does not review binaries and lockfiles. The largest files beyond 800,000 diff
+  characters are read by the agents instead of attached; the summary names both;
+- needs a DeepSeek-style chat-completions endpoint (`llm.use_anthropic: false`)
+  and does not use `llm.chatgpt_fallback`, `.opencodereview/rule.json` or any
+  `ocr.*` setting;
+- reads the same `.opencodereview/background.md` (first 8,000 bytes).
+
+`pi.split: 2` to `4` divides the changed files among more agents. With a lower
+`find_seconds` this is faster, but in our comparison it found less and reported
+more noise.
 
 ### Merge gates
 
