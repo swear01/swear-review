@@ -89,9 +89,11 @@ const ReviewConfigSchema = z
     auto: z.boolean().default(true),
     default_mode: z.enum(['full', 'incremental']).default('full'),
     review_drafts: z.boolean().default(false),
+    /** Review engine: Alibaba OCR, or Pi agents that read the checkout. */
+    engine: z.enum(['ocr', 'pi']).default('ocr'),
     triggers: TriggerSchema.default({ ...TRIGGER_DEFAULTS }),
   })
-  .default({ auto: true, default_mode: 'full', review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } });
+  .default({ auto: true, default_mode: 'full', review_drafts: false, engine: 'ocr', triggers: { ...TRIGGER_DEFAULTS } });
 
 /** `ocr review --effort` presets and their review rounds. */
 const OCR_EFFORT_ROUNDS = { low: 1, medium: 2, high: 3 } as const;
@@ -124,6 +126,24 @@ const OcrConfigSchema = z
     }
   })
   .default({ version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} });
+
+const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: { thinking: { type: 'disabled' } } as Record<string, unknown> };
+
+const PiConfigSchema = z
+  .object({
+    /** Soft time limit of each finding pass; a pass answers at most about two minutes later. */
+    find_seconds: z.number().int().min(30).max(1800).default(PI_DEFAULTS.find_seconds),
+    /** Soft time limit for checking one finding. */
+    verify_seconds: z.number().int().min(20).max(600).default(PI_DEFAULTS.verify_seconds),
+    /** Groups the changed files are split into; each group gets its own three passes. */
+    split: z.number().int().min(1).max(4).default(PI_DEFAULTS.split),
+    /**
+     * Request parameters that turn thinking off when a pass that ran out of time writes up its notes.
+     * A backend that ignores them keeps thinking and the pass can end without a result.
+     */
+    no_thinking_params: z.record(z.string(), z.unknown()).default(() => ({ ...PI_DEFAULTS.no_thinking_params })),
+  })
+  .default(() => ({ ...PI_DEFAULTS }));
 
 const LlmConfigSchema = z
   .object({
@@ -203,7 +223,7 @@ const RepoOverrideSchema = z.object({
     integration_id: z.number().int().positive().optional(),
     providers: GateProvidersSchema.optional(),
   }).optional(),
-  review: z.object({ auto: z.boolean().optional() }).optional(),
+  review: z.object({ auto: z.boolean().optional(), engine: z.enum(['ocr', 'pi']).optional() }).optional(),
 });
 
 const AppConfigSchema = z
@@ -216,6 +236,7 @@ const AppConfigSchema = z
       .default({ name: 'Swear Review', check_name: 'Swear Review' }),
     review: ReviewConfigSchema,
     ocr: OcrConfigSchema,
+    pi: PiConfigSchema,
     llm: LlmConfigSchema,
     publication: PublicationConfigSchema,
     workers: WorkersConfigSchema,
@@ -224,6 +245,9 @@ const AppConfigSchema = z
     repositories: z.record(z.string(), RepoOverrideSchema).default({}),
   })
   .superRefine((config, ctx) => {
+    if (config.llm.use_anthropic && [config.review.engine, ...Object.values(config.repositories).map((r) => r.review?.engine)].includes('pi')) {
+      ctx.addIssue({ code: 'custom', path: ['llm', 'use_anthropic'], message: 'the pi engine needs a chat-completions endpoint; set use_anthropic to false' });
+    }
     for (const [pattern, override] of Object.entries(config.repositories)) {
       const gate = override.gate;
       if (!gate) continue;
@@ -242,8 +266,9 @@ const AppConfigSchema = z
   })
   .default(() => ({
     app: { name: 'Swear Review', check_name: 'Swear Review' },
-    review: { auto: true, default_mode: 'full' as const, review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } },
+    review: { auto: true, default_mode: 'full' as const, review_drafts: false, engine: 'ocr' as const, triggers: { ...TRIGGER_DEFAULTS } },
     ocr: { version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} },
+    pi: { ...PI_DEFAULTS },
     llm: { url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash', use_anthropic: false },
     publication: { deduplicate: true, sticky_summary: true, comment_batch_size: 50 },
     workers: { max_review_jobs: 2, poll_interval_ms: 1000, workspace_dir: '/tmp/swear-review', clone_url_template: 'https://github.com/{owner}/{repo}.git', partial_clone: true },

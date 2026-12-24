@@ -4,10 +4,11 @@
 
 FROM node:24-trixie-slim AS base
 
+# ripgrep and fd-find serve the Pi engine's search tools.
 # OCR requires Git >= 2.41. Trixie ships Git 2.47.x; assert at build time so an
 # accidental base-image downgrade fails the build.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates \
+  && apt-get install -y --no-install-recommends git ca-certificates ripgrep fd-find \
   && rm -rf /var/lib/apt/lists/* \
   && git --version \
   && GITVER=$(git --version | grep -oE '[0-9]+\.[0-9]+' | head -1) \

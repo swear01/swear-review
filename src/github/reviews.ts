@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { InstallationOctokit } from './app.js';
 import type { Logger } from '../util/logger.js';
 import type { Finding } from '../types.js';
+import { engineLine } from './checks.js';
 
 export interface PublishedInlineComment {
   githubCommentId: number | null;
@@ -148,11 +149,11 @@ export async function postInlineComments(
         pull_number: input.prNumber,
         commit_id: input.headSha,
         event: 'COMMENT',
-        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · OCR ${input.ocrVersion} · ${input.model}`,
+        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · ${engineLine(input.ocrVersion).replace('Engine: ', '').replace(': ', ' ')} · ${input.model}`,
         comments: batch.map((c) => ({
           path: c.path,
           line: c.line,
-          ...(c.startLine !== undefined ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}),
+          ...(c.startLine !== undefined && c.startLine < c.line ? { start_line: c.startLine, start_side: 'RIGHT' as const } : {}),
           side: 'RIGHT' as const,
           body: c.body,
         })),

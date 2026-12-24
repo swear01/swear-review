@@ -41,7 +41,7 @@ async function main(): Promise<void> {
 
   await server.listen({ port: env.port, host: '0.0.0.0' });
   log.info(
-    { port: env.port, config: env.configPath, db: env.databasePath, ocr: config.ocr.version, model: config.llm.model, concurrency: config.ocr.concurrency },
+    { port: env.port, config: env.configPath, db: env.databasePath, engine: config.review.engine, ocr: config.ocr.version, model: config.llm.model, concurrency: config.ocr.concurrency },
     'Swear Review started',
   );
 

@@ -39,6 +39,15 @@ describe('parseConfig', () => {
     expect(() => parseConfig('ocr:\n  tools_file: /app/config/ocr-tools-no-search.json')).toThrow('tools_file was removed');
   });
 
+  it('selects the review engine globally and per repository', () => {
+    const c = parseConfig('repositories:\n  "o/trial":\n    review:\n      engine: pi');
+    expect(c.review.engine).toBe('ocr');
+    expect(c.pi).toEqual({ find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: { thinking: { type: 'disabled' } } });
+    expect(resolveRepoConfig(c, 'o', 'other').review.engine).toBe('ocr');
+    expect(resolveRepoConfig(c, 'o', 'trial').review.engine).toBe('pi');
+    expect(() => parseConfig('review:\n  engine: pi\nllm:\n  use_anthropic: true')).toThrow('chat-completions');
+  });
+
   it('rejects unknown gate modes', () => {
     expect(() => parseConfig('gate:\n  mode: sometimes')).toThrow();
   });

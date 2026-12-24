@@ -179,7 +179,7 @@ function prepareChatGptHome(homeDir: string, repoDir: string, authDir: string): 
   writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ providers: { chatgpt: {} } }), { mode: 0o600 });
 }
 
-function repositoryBackgroundFile(repoDir: string): string | undefined {
+export function repositoryBackgroundFile(repoDir: string): string | undefined {
   const file = path.join(repoDir, '.opencodereview', 'background.md');
   try {
     lstatSync(file);

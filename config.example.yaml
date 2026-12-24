@@ -12,6 +12,8 @@ review:
   # Full review on open/reopen/ready; pushes review only commits since the
   # last successful review (full after a force-push or when a gate is on)
   default_mode: full
+  # Review engine: ocr | pi (see README, "Review engines")
+  engine: ocr
   # Draft PRs: auto review off until ready_for_review (manual commands still work)
   review_drafts: false
   triggers:
@@ -37,6 +39,18 @@ ocr:
   hard_timeout_minutes: 45
   # Extra env vars for the OCR process (no secrets here)
   extra_env: {}
+
+# Only used by the pi engine
+pi:
+  # Soft time limit of each finding pass, and of checking one finding
+  find_seconds: 240
+  verify_seconds: 75
+  # Split the changed files among more agents (1-4)
+  split: 1
+  # Parameters that turn thinking off for the final write-up after a timeout.
+  # Check them against every backend behind a gateway; see docs/deployment.md.
+  no_thinking_params:
+    thinking: { type: disabled }
 
 llm:
   url: "https://opencode.ai/zen/go/v1/chat/completions"
@@ -117,3 +131,4 @@ repositories: {}
 # "OWNER/experimental-*":
 #   review:
 #     auto: false
+#     engine: pi

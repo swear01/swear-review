@@ -22,6 +22,32 @@ gateway must preserve `x-opencode-session` when forwarding to OpenCode Go.
 Do not configure either header or `X-Session-Affinity` yourself: the runner
 rejects those overrides to prevent unrelated reviews sharing a fixed ID.
 
+## Pi engine
+
+`review.engine: pi` runs every review as conversations inside the service
+process, so more parallel PRs cost little: on two cores, 16 PRs at once peaked at
+about 700 MB and averaged 0.2 cores. `workers.max_review_jobs` may therefore be
+much higher than with OCR, as long as the provider accepts about three parallel
+requests per PR.
+
+- Pi state lives in `<workers.workspace_dir>/pi-home`; the service user's own
+  `~/.pi` is not read.
+- Searching needs `rg` and `fd` (`fdfind`). The Docker image has both. Without
+  them, Pi downloads the current releases from GitHub into `pi-home/bin`.
+- Agents can only read, list and search files. Paths are resolved through
+  symlinks first, and anything outside the PR checkout is refused.
+- Each conversation sends its own UUID as `x-opencode-session` and
+  `X-Session-ID`, and `swear-review` as its user agent.
+
+- `pi.no_thinking_params` must really turn thinking off, or a pass that runs out
+  of time thinks until it is cut and gives no result. Backends differ: behind a
+  gateway that spreads sessions over several providers, send the same request with
+  a dozen new session IDs and check that none returns `reasoning_content`. For a
+  CLIProxyAPI gateway, use `{ thinking: { type: disabled }, reasoning_effort: "off" }`:
+  one of its providers ignored `thinking` alone.
+
+To go back to OCR, set `review.engine: ocr` and restart the service.
+
 ## Docker Compose (recommended)
 
 ### First deployment
@@ -285,6 +311,7 @@ injection risks are understood.
 | `MISSING_CREDENTIAL` | `.env`/secret file exists, key name matches config |
 | OCR parse failure | OCR version, raw JSON fixture, adapter contract tests |
 | Partial OCR coverage | inspect `coverage.failures` in the structured `OCR review complete` log for each path, classification, and sanitized reason |
+| Pi review incomplete | `pi review pass gave no result` and `pi agent finished` log lines for the pass, its error, time and tokens |
 | Superseded review keeps consuming resources | deploy the process-group cancellation fix; verify the OCR wrapper and descendants exit together |
 | No webhook jobs | public HTTPS URL, App events, HMAC secret, delivery logs |
 | Docs-only PR fails review | OCR output status should be `skipped`; deploy the current adapter |
