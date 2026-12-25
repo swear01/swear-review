@@ -16,6 +16,7 @@ import {
 export const PI_VERSION = VERSION;
 
 const PROVIDER = 'swear-review';
+const CLAUDE_PROVIDER = 'swear-review-claude';
 /** Conservative output speed (tokens/s) used to turn the remaining time into a token limit. */
 const TOKENS_PER_SECOND = 60;
 const MAX_STEP_TOKENS = 16_000;
@@ -23,8 +24,9 @@ const MIN_STEP_TOKENS = 3_000;
 const CLOSING_TOKENS = 4_000;
 /** Closing starts this long before the soft limit. */
 const CLOSING_MARGIN_S = 10;
-/** A step still running this long after the soft limit is cut, and its notes are written up. */
-const CUT_AFTER_S = 45;
+/** A step still running this share of the soft limit after it, at most 45 s, is cut and its notes are written up. */
+const CUT_AFTER_SHARE = 0.2;
+const MAX_CUT_AFTER_S = 45;
 /** The write-up itself is cut after this. */
 const WRITE_UP_S = 75;
 const NOTES_CHARS = 20_000;
@@ -40,6 +42,8 @@ export interface PiModelConfig {
   apiKey: string;
   /** Request parameters that turn thinking off for the final write-up; the next entry is tried when a backend rejects one. */
   noThinkingParams: Record<string, unknown>[];
+  /** Claude model that checks findings, reached through the Messages API of the same gateway. */
+  verifyModel?: string;
 }
 
 export interface PiAgentInput {
@@ -50,6 +54,8 @@ export interface PiAgentInput {
   softSeconds: number;
   tools?: boolean;
   thinking?: 'low' | 'high';
+  /** Run on the configured `verifyModel` instead of the main model. */
+  useVerifyModel?: boolean;
   signal?: AbortSignal;
 }
 
@@ -97,7 +103,7 @@ interface Limits {
 
 /** One process-wide model connection; every agent gets its own conversation. */
 export class PiAgentRunner {
-  private constructor(private readonly runtime: ModelRuntime, private readonly model: string, private readonly agentDir: string, private readonly noThinkingParams: Record<string, unknown>[], private readonly resumeWaits: number[]) {}
+  private constructor(private readonly runtime: ModelRuntime, private readonly model: string, private readonly agentDir: string, private readonly noThinkingParams: Record<string, unknown>[], private readonly resumeWaits: number[], readonly verifyModel?: string) {}
 
   static async create(config: PiModelConfig, agentDir: string, resumeWaits = RESUME_WAITS_S): Promise<PiAgentRunner> {
     mkdirSync(agentDir, { recursive: true, mode: 0o700 });
@@ -119,7 +125,21 @@ export class PiAgentRunner {
       }],
     });
     await runtime.setRuntimeApiKey(PROVIDER, config.apiKey);
-    return new PiAgentRunner(runtime, config.model, agentDir, config.noThinkingParams, resumeWaits);
+    if (config.verifyModel) {
+      runtime.registerProvider(CLAUDE_PROVIDER, {
+        baseUrl: config.url.replace(/(\/v1)?(\/chat\/completions)?\/?$/, ''),
+        apiKey: 'set-at-runtime',
+        api: 'anthropic-messages',
+        models: [{
+          id: config.verifyModel, name: config.verifyModel, reasoning: true, input: ['text'], contextWindow: 1_000_000, maxTokens: 64_000,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          thinkingLevelMap: { minimal: null, low: 'low', medium: 'medium', high: 'high' },
+          compat: { forceAdaptiveThinking: true },
+        }],
+      });
+      await runtime.setRuntimeApiKey(CLAUDE_PROVIDER, config.apiKey);
+    }
+    return new PiAgentRunner(runtime, config.model, agentDir, config.noThinkingParams, resumeWaits, config.verifyModel);
   }
 
   async run(input: PiAgentInput): Promise<PiAgentResult> {
@@ -127,9 +147,11 @@ export class PiAgentRunner {
     const started = Date.now();
     const elapsed = () => (Date.now() - started) / 1000;
     const result: PiAgentResult = { text: '', cut: false, seconds: 0, turns: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 };
-    const model = this.runtime.getModel(PROVIDER, this.model);
-    if (!model) throw new Error(`Pi model ${this.model} is not registered`);
-    const limits: Limits = { closing: false, writeUp: false, noThinking: this.noThinkingParams[0] ?? {} };
+    const claude = input.useVerifyModel ? this.verifyModel : undefined;
+    const model = claude ? this.runtime.getModel(CLAUDE_PROVIDER, claude) : this.runtime.getModel(PROVIDER, this.model);
+    if (!model) throw new Error(`Pi model ${claude ?? this.model} is not registered`);
+    const noThinkingParams = claude ? [{ thinking: { type: 'disabled' } }] : this.noThinkingParams;
+    const limits: Limits = { closing: false, writeUp: false, noThinking: noThinkingParams[0] ?? {} };
     const settingsManager = SettingsManager.inMemory({});
     const resourceLoader = new DefaultResourceLoader({
       cwd: input.repoDir, agentDir: this.agentDir, settingsManager,
@@ -160,7 +182,7 @@ export class PiAgentRunner {
     });
     const abort = () => { void session.abort(); };
     input.signal?.addEventListener('abort', abort, { once: true });
-    const cut = setTimeout(() => { result.cut = true; abort(); }, (input.softSeconds + CUT_AFTER_S) * 1000);
+    const cut = setTimeout(() => { result.cut = true; abort(); }, (input.softSeconds + Math.min(MAX_CUT_AFTER_S, input.softSeconds * CUT_AFTER_SHARE)) * 1000);
     let writeUp: NodeJS.Timeout | undefined;
     try {
       // The signal may have fired while the session was being created, before the listener existed.
@@ -180,7 +202,7 @@ export class PiAgentRunner {
       // A gateway can move the conversation to another provider when a key runs out of quota, and
       // that provider may reject the parameters that turned thinking off on the first one.
       const rejected = () => limits.sentNoThinking === true && /^400\b/.test(result.error ?? '');
-      const variants = rejected() ? this.noThinkingParams.slice(1) : this.noThinkingParams;
+      const variants = rejected() ? noThinkingParams.slice(1) : noThinkingParams;
       if (!result.text.includes('}') && (!result.error || rejected())) {
         // The step was cut mid-thought. Its notes already hold the conclusions; writing them up needs no more thinking.
         result.cut = true;
@@ -240,6 +262,7 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: Limits) {
         : Math.max(MIN_STEP_TOKENS, Math.min(MAX_STEP_TOKENS, Math.round(left * TOKENS_PER_SECOND)));
       if (limits.writeUp || (closingBefore && cuts > 0)) {
         delete payload.reasoning_effort;
+        delete payload.output_config;
         Object.assign(payload, limits.noThinking);
         limits.sentNoThinking = true;
       }

@@ -25,6 +25,9 @@ pi:
   # changed lines with every diff attached), and of checking one finding
   find_seconds: 240
   verify_seconds: 75
+  # Claude model that checks findings, through /v1/messages on the llm.url host.
+  # Unset, or when it refuses or fails: the main model checks them.
+  # verify_model: claude-haiku-5-5
   # Groups the changed files are split into (1-4); each group gets three agents
   split: 1
   # Parameters that turn thinking off for the final write-up after a timeout.
