@@ -11,6 +11,9 @@ import { readPullRequestDiff, splitFiles, type PullRequestDiff } from './pi-diff
 export const PI_ENGINE_VERSION = `Pi ${PI_VERSION}`;
 
 const MERGE_SECONDS = 40;
+/** Agents use whatever time they get, so small pull requests get less; large ones lost serious findings with less. */
+const MIN_FIND_SECONDS = 110;
+const FULL_TIME_CHANGES = 400;
 const MAX_BACKGROUND_BYTES = 8_000;
 /** Bounds the verification agents one pass can start. */
 const MAX_FINDINGS_PER_PASS = 15;
@@ -73,6 +76,8 @@ export async function runPiReview(input: PiEngineInput): Promise<ReviewResult> {
   const context = promptContext(diff, input.repoDir, input.log);
   const groups = splitFiles(diff.files, input.split);
   const passes = Object.entries(PASSES).flatMap(([name, focus]) => groups.map((files, i) => ({ name: groups.length > 1 ? `${name}-${i + 1}` : name, focus, files: groups.length > 1 ? files : undefined })));
+  const findSeconds = findSecondsFor(diff, input.findSeconds);
+  input.log.info({ files: diff.files.length, passes: passes.length, findSeconds }, 'pi review started');
   const failures: Array<{ name: string; reason: string }> = [];
   let dropped = 0;
 
@@ -80,7 +85,7 @@ export async function runPiReview(input: PiEngineInput): Promise<ReviewResult> {
     const prompt = findPrompt(context, pass.focus, pass.files);
     let findings: Finding[] | undefined;
     let reason = 'no usable answer';
-    for (const softSeconds of [input.findSeconds, Math.ceil(input.findSeconds / 2)]) {
+    for (const softSeconds of [findSeconds, Math.ceil(findSeconds / 2)]) {
       try {
         const r = await agent(`find:${pass.name}`, { prompt, softSeconds });
         findings = parseFindings(r.text);
@@ -141,6 +146,13 @@ export async function runPiReview(input: PiEngineInput): Promise<ReviewResult> {
     message: notes.join('\n') || undefined,
     coverage: { selected: passes.length, completed: passes.length - failures.length, failed: failures.length },
   });
+}
+
+/** Soft time limit of a finding pass: the full time from 400 changed lines on, less below. */
+export function findSecondsFor(diff: Pick<PullRequestDiff, 'files' | 'omitted'>, full: number): number {
+  if (diff.omitted.length > 0) return full;
+  const changes = diff.files.reduce((sum, file) => sum + file.changes, 0);
+  return Math.min(full, Math.max(MIN_FIND_SECONDS, Math.round((full * changes) / FULL_TIME_CHANGES)));
 }
 
 function promptContext(diff: PullRequestDiff, repoDir: string, log: Logger): string {
