@@ -52,7 +52,7 @@ describe('runPiReview', () => {
   it('keeps confirmed findings and drops refuted ones', async () => {
     const { result } = review((s, input) => {
       if (s === 'logic') return `Here it is:\n\`\`\`json\n${JSON.stringify({ findings: [finding('Real {brace}'), finding('Wrong')] })}\n\`\`\``;
-      if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', why: 'src/main.ts:9' });
+      if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', proof: 'repository', why: 'src/main.ts:9' });
       return none;
     });
     expect(await result).toMatchObject({ status: 'complete', engine: PI_ENGINE_VERSION, comments: [{ path: 'src/main.ts', startLine: 9, title: 'Real {brace}', category: 'bug', severity: 'high' }] });
