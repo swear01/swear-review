@@ -19,7 +19,7 @@ export interface GateDecision {
 }
 
 /**
- * Deterministic blocking policy driven only by OCR structured findings —
+ * Deterministic blocking policy driven only by structured findings —
  * never by comment text grepping or a second LLM.
  *
  *   off     → Check success (unless review infrastructure failed + fail-closed)

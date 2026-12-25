@@ -1,7 +1,7 @@
 {
   "name": "swear-review",
   "version": "1.0.0",
-  "description": "GitHub-native AI code review bot. Thin, reliable product layer around Alibaba Open Code Review (OCR) + OpenCode Go / DeepSeek V4 Flash.",
+  "description": "GitHub-native AI code review bot. Thin, reliable product layer around Pi agents + an OpenAI-compatible model endpoint.",
   "type": "module",
   "license": "MIT",
   "private": true,
@@ -17,8 +17,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "postinstall": "echo 'Reminder: install OCR globally: npm i -g @alibaba-group/open-code-review@1.14.11'"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",

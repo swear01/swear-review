@@ -1,13 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { fakeReview } from '../helpers/fake-review.js';
 import { createHarness, prEventPayload, waitFor } from '../helpers/harness.js';
 import { createLocalRepo, addCommit, cleanupLocalRepo, ensureTempReposDir, type LocalRepo } from '../helpers/local-repo.js';
 import { FakeGitHubApi } from '../helpers/fake-github.js';
 
-const MOCK_OCR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'helpers', 'mock-ocr.mjs');
 const REPOS_ROOT = ensureTempReposDir();
 
 let repo: LocalRepo;
@@ -21,30 +20,19 @@ afterAll(() => {
 });
 
 describe('full pipeline (webhook → queue → worker → publish)', () => {
-  it.each([
-    ['partial', 0, true],
-    ['cancelled', 0, false],
-    ['complete', 1, false],
-    ['complete', 0, true],
-  ])('does not mark status=%s exit=%i failedItems=%s as a successful review', async (status, exitCode, failedItems) => {
+  it.each([true, false])('does not mark an incomplete review as successful (fail closed: %s)', async (failClosed) => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const directory = mkdtempSync(path.join(tmpdir(), 'swear-incomplete-'));
-    const fixture = path.join(directory, 'result.json');
-    writeFileSync(fixture, JSON.stringify({
-      status,
-      comments: [{ path: 'src/main.ts', content: 'Preserve this useful finding', end_line: 2, category: 'bug' }],
-      manifest: { coverage: {
-        selected: [{ path: 'src/main.ts' }], completed: [],
-        failed: failedItems ? [{ path: 'src/main.ts', classification: 'timeout' }] : [],
-      } },
-    }));
-    const config = FakeGitHubApi.config({ binary: MOCK_OCR, workspaceDir: path.join(directory, 'ws'), cloneTemplate: `file://${repo.bareDir}` });
-    config.ocr.extra_env = { MOCK_OCR_FIXTURE: fixture, MOCK_OCR_EXIT_CODE: String(exitCode) };
-    if (status === 'cancelled') config.gate.fail_closed_on_review_error = false;
+    const config = FakeGitHubApi.config({ workspaceDir: path.join(directory, 'ws'), cloneTemplate: `file://${repo.bareDir}` });
+    config.gate.fail_closed_on_review_error = failClosed;
     config.gate.mode = 'check';
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview({
+      status: 'partial',
+      message: '1 of 3 review passes gave no result (state: timeout).',
+      comments: [{ path: 'src/main.ts', message: 'Preserve this useful finding', endLine: 2, category: 'bug' }],
+    }).review);
     harness.db.setPullRequestReviewed('test-owner', 'demo', 42, repo.baseSha, 'full', true);
     harness.db.setRepositoryReviewed('test-owner', 'demo', repo.baseSha, 'full', true);
     try {
@@ -58,12 +46,12 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       const run = harness.db.getRun(job.review_run_id!)!;
       expect(run.status).toBe('failed');
       expect(run.finding_count).toBe(1);
-      expect(run.error_message).toContain('OCR review incomplete');
-      expect(github.callsTo('checks.update')[0]!.params.conclusion).toBe(status === 'cancelled' ? 'neutral' : 'failure');
-      expect(github.callsTo('issues.createComment').some(c => String(c.params.body).includes('OCR review incomplete'))).toBe(true);
+      expect(run.error_message).toContain('Review incomplete');
+      expect(github.callsTo('checks.update')[0]!.params.conclusion).toBe(failClosed ? 'failure' : 'neutral');
+      expect(github.callsTo('issues.createComment').some(c => String(c.params.body).includes('Review incomplete'))).toBe(true);
       expect(github.callsTo('issues.createComment').some(c => String(c.params.body).includes('Preserve this useful finding'))).toBe(true);
       expect(github.callsTo('issues.createComment').some(c => String(c.params.body).includes('No blocking findings'))).toBe(false);
-      expect(harness.ctx.metrics.reviewsFailed.render()).toContain('kind="ocr"');
+      expect(harness.ctx.metrics.reviewsFailed.render()).toContain('kind="incomplete"');
       const pr = harness.db.getPullRequest('test-owner', 'demo', 42)!;
       expect(pr.last_successful_review_sha).toBe(repo.baseSha);
       expect(pr.last_full_review_sha).toBe(repo.baseSha);
@@ -79,11 +67,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-stale-webhook'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'synchronize',
@@ -109,11 +96,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prBaseSha = repo.baseSha;
     github.pullsGetError = new Error('temporary GitHub outage');
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-revalidation-error'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -141,11 +127,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.permission = 'admin';
 
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-b'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -172,7 +157,7 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       const run = harness.db.getRun(job.review_run_id!)!;
       expect(run.status).toBe('completed');
       expect(run.finding_count).toBe(3);
-      expect(run.ocr_version).toBe('v1.9.0');
+      expect(run.ocr_version).toBe('Pi test');
       expect(run.model).toBe('deepseek-v4-flash');
 
       // inline comments were posted in review batches
@@ -202,17 +187,16 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     }
   });
 
-  it('invokes OCR with --concurrency 16 and immutable SHAs (Test F)', async () => {
+  it('reviews the immutable merge-base..head range (Test F)', async () => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-conc'),
       cloneTemplate: `file://${repo.bareDir}`,
-      concurrency: 16,
     });
-    const harness = createHarness(config, github);
+    const { review, runs } = fakeReview();
+    const harness = createHarness(config, github, review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'synchronize',
@@ -229,7 +213,9 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       await waitFor(() => harness.db.getLatestJob('test-owner', 'demo', 2)?.status === 'completed', 30_000);
       const job = harness.db.getLatestJob('test-owner', 'demo', 2)!;
       expect(job.status).toBe('completed');
-      // merge-base must be used as --from (immutable SHA, not branch name)
+      // The range starts at the merge-base SHA, not at a branch name.
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ fromSha: repo.baseSha, job: { head_sha: repo.headSha } });
       const run = harness.db.getRun(job.review_run_id!)!;
       expect(run.base_sha).toBe(repo.baseSha);
       expect(run.head_sha).toBe(repo.headSha);
@@ -244,13 +230,12 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-gate'),
       cloneTemplate: `file://${repo.bareDir}`,
       gateMode: 'managed',
     });
     config.gate.integration_id = 4555972;
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -296,14 +281,13 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       app: { id: 1210556, slug: 'cursor' },
     }];
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-any-gate'),
       cloneTemplate: `file://${repo.bareDir}`,
       gateMode: 'managed',
     });
     config.gate.strategy = 'any';
     config.gate.providers = [{ name: 'Cursor Bugbot', type: 'check', check_name: 'Cursor Bugbot', app_id: 1210556 }];
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -337,12 +321,11 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-off'),
       cloneTemplate: `file://${repo.bareDir}`,
       gateMode: 'off',
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -374,8 +357,8 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       setup(github);
       const directory = mkdtempSync(path.join(tmpdir(), 'swear-precheck-'));
       const workspaceDir = path.join(directory, 'ws');
-      const config = FakeGitHubApi.config({ binary: MOCK_OCR, workspaceDir, cloneTemplate: `file://${repo.bareDir}` });
-      const harness = createHarness(config, github);
+      const config = FakeGitHubApi.config({ workspaceDir, cloneTemplate: `file://${repo.bareDir}` });
+      const harness = createHarness(config, github, fakeReview().review);
       try {
         const event = prEventPayload({ number: prNumber });
         event.pull_request = { ...(event.pull_request as Record<string, unknown>), number: prNumber, head: { sha: repo.headSha, ref: 'feature' }, base: { sha: repo.baseSha, ref: 'main' } };
@@ -391,7 +374,7 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       }
     }
 
-    it('skips the review without checkout or OCR when the head changed while queued', async () => {
+    it('skips the review without checkout or review when the head changed while queued', async () => {
       // Set the new head synchronously after enqueue, before the worker's first poll.
       const { job, run, github } = await runPr(301, () => undefined, (gh) => { gh.prHeadSha = 'c'.repeat(40); });
       expect(job.status).toBe('cancelled');
@@ -422,13 +405,12 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-stale'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
-      // simulate: after checkout + OCR but before publish, a new commit lands
+      // simulate: after checkout + review but before publish, a new commit lands
       // we simulate this by changing the fake PR head BEFORE the job starts —
       // equivalent stale detection (publisher compares current head vs job head)
       await harness.scheduler.handleEvent('pull_request', {
@@ -467,21 +449,17 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
   });
 
   it.each([
-    ['completed', {}, undefined],
-    ['failed', { MOCK_OCR_FAIL: '1' }, undefined],
-    ['failed', {}, 'file:///nonexistent/{owner}-{repo}.git'],
-  ])('removes the job workspace and keeps OCR sessions out of the service HOME (%s %j %s)', async (status, env, cloneTemplate) => {
+    ['completed', 'complete', undefined],
+    ['failed', 'failed', undefined],
+    ['failed', 'complete', 'file:///nonexistent/{owner}-{repo}.git'],
+  ] as const)('removes the job workspace (%s %s %s)', async (status, result, cloneTemplate) => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const directory = mkdtempSync(path.join(tmpdir(), 'swear-cleanup-'));
     const workspaceDir = path.join(directory, 'ws');
-    const serviceHome = path.join(directory, 'home');
-    const config = FakeGitHubApi.config({ binary: MOCK_OCR, workspaceDir, cloneTemplate: cloneTemplate ?? `file://${repo.bareDir}` });
-    config.ocr.extra_env = { MOCK_OCR_SESSION: '1', ...env };
-    const harness = createHarness(config, github);
-    const realHome = process.env.HOME;
-    process.env.HOME = serviceHome;
+    const config = FakeGitHubApi.config({ workspaceDir, cloneTemplate: cloneTemplate ?? `file://${repo.bareDir}` });
+    const harness = createHarness(config, github, fakeReview({ status: result }).review);
     try {
       const event = prEventPayload();
       event.pull_request = { ...(event.pull_request as Record<string, unknown>), head: { sha: repo.headSha, ref: 'feature' }, base: { sha: repo.baseSha, ref: 'main' } };
@@ -489,26 +467,22 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       await harness.scheduler.handleEvent('pull_request', event);
       await waitFor(() => harness.db.getLatestJob('test-owner', 'demo', 42)?.status === status, 30_000);
       await waitFor(() => readdirSync(workspaceDir).length === 0);
-      expect(existsSync(serviceHome)).toBe(false);
     } finally {
-      process.env.HOME = realHome;
       harness.cleanup();
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it('Test G: OCR infra failure → check failure (fail-closed), no fake success', async () => {
+  it('Test G: review failure → check failure (fail-closed), no fake success', async () => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-fail'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview({ status: 'failed', message: 'every pass failed', comments: [] }).review);
     try {
-      process.env.MOCK_OCR_FAIL = '1';
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
         number: 6,
@@ -526,7 +500,7 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       expect(job.status).toBe('failed');
       const run = harness.db.getRun(job.review_run_id!)!;
       expect(run.status).toBe('failed');
-      expect(run.error_message).toBeTruthy();
+      expect(run.error_message).toContain('every pass failed');
       const update = github.callsTo('checks.update');
       expect(update.length).toBe(1);
       expect(update[0]!.params.conclusion).toBe('failure');
@@ -535,23 +509,20 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       const summaries = github.callsTo('issues.createComment').filter((c) => String(c.params.body).includes('swear-review-summary'));
       expect(summaries.some((c) => String(c.params.body).includes('Failed'))).toBe(true);
     } finally {
-      delete process.env.MOCK_OCR_FAIL;
       harness.cleanup();
     }
   });
 
-  it('OCR skipped (docs-only PR, no items selected) → check success with zero findings, summary carries the skip reason', async () => {
+  it('skipped review (nothing to review) → check success with zero findings, summary carries the skip reason', async () => {
     const github = new FakeGitHubApi();
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-skip'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview({ status: 'skipped', message: 'Review skipped: only lockfiles.', comments: [] }).review);
     try {
-      process.env.MOCK_OCR_SKIP = '1';
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
         number: 7,
@@ -578,20 +549,19 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
       expect(github.callsTo('pulls.createReview').length).toBe(0);
       const summaries = github.callsTo('issues.createComment').filter((c) => String(c.params.body).includes('swear-review-summary'));
       expect(summaries.length).toBe(1);
-      expect(String(summaries[0]!.params.body)).toContain('Review skipped: no items were selected.');
+      expect(String(summaries[0]!.params.body)).toContain('Review skipped: only lockfiles.');
 
-      // check succeeds — a docs-only PR is not a review failure
+      // check succeeds — an empty review is not a review failure
       expect(github.callsTo('checks.create').length).toBe(1);
       const checkUpdate = github.callsTo('checks.update');
       expect(checkUpdate.length).toBe(1);
       expect(checkUpdate[0]!.params.conclusion).toBe('success');
-      expect(String(checkUpdate[0]!.params.output.text)).toContain('Review skipped: no items were selected.');
+      expect(String(checkUpdate[0]!.params.output.text)).toContain('Review skipped: only lockfiles.');
 
       // repo recorded as reviewed so a later incremental run behaves correctly
       const prRow = harness.db.getPullRequest('test-owner', 'demo', 7)!;
       expect(prRow.last_successful_review_sha).toBe(repo.headSha);
     } finally {
-      delete process.env.MOCK_OCR_SKIP;
       harness.cleanup();
     }
   });
@@ -601,11 +571,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-dedup'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       const push = (number: number, headSha: string, action: string) =>
         harness.scheduler.handleEvent('pull_request', {
@@ -678,11 +647,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prHeadSha = repo.headSha;
     github.prBaseSha = repo.baseSha;
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-noacct'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'synchronize',
@@ -713,11 +681,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     const github = new FakeGitHubApi();
     github.permission = 'read';
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-ext'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('pull_request', {
         action: 'opened',
@@ -745,11 +712,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prBaseSha = repo.baseSha;
     github.permission = 'admin';
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-cmd'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('issue_comment', {
         action: 'created',
@@ -775,11 +741,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     github.prBaseSha = repo.baseSha;
     github.permission = 'write';
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-incr'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       // no prior successful review → falls back to full and says so
       await harness.scheduler.handleEvent('issue_comment', {
@@ -825,11 +790,10 @@ describe('full pipeline (webhook → queue → worker → publish)', () => {
     const github = new FakeGitHubApi();
     github.permission = 'read';
     const config = FakeGitHubApi.config({
-      binary: MOCK_OCR,
       workspaceDir: path.join(REPOS_ROOT, 'ws-denied'),
       cloneTemplate: `file://${repo.bareDir}`,
     });
-    const harness = createHarness(config, github);
+    const harness = createHarness(config, github, fakeReview().review);
     try {
       await harness.scheduler.handleEvent('issue_comment', {
         action: 'created',

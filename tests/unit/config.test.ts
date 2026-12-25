@@ -7,17 +7,8 @@ import { loadConfigFile, parseConfig, resolveRepoConfig, defaultConfig } from '.
 describe('parseConfig', () => {
   it('applies safe defaults for empty config', () => {
     const c = parseConfig('');
-    expect(c.ocr.version).toBe('1.14.11');
-    expect(c.ocr.timeout_minutes).toBe(15);
-    expect(c.ocr.effort).toBeUndefined();
-    expect(parseConfig('ocr:\n  effort: low').ocr.effort).toBe('low');
-    expect(() => parseConfig('ocr:\n  effort: max')).toThrow();
-    expect(() => parseConfig('ocr:\n  effort: high')).toThrow(/per-task deadline/);
-    expect(parseConfig('ocr:\n  effort: high\n  hard_timeout_minutes: 60').ocr.effort).toBe('high');
-    expect(c.ocr.concurrency).toBe(16);
     expect(c.llm.model).toBe('deepseek-v4-flash');
     expect(c.llm.url).toBe('https://opencode.ai/zen/go/v1/chat/completions');
-    expect(c.llm.chatgpt_fallback).toBeUndefined();
     expect(c.gate.mode).toBe('off');
     expect(c.gate.block_categories).toEqual(['bug', 'security']);
     expect(c.gate.fail_closed_on_review_error).toBe(true);
@@ -29,24 +20,15 @@ describe('parseConfig', () => {
     expect(c.security.auto_review_external_prs).toBe(false);
   });
 
-  it('requires an absolute persistent ChatGPT auth path and accepts an optional model', () => {
-    expect(parseConfig('llm:\n  chatgpt_fallback:\n    auth_dir: /data/chatgpt-auth').llm.chatgpt_fallback)
-      .toEqual({ auth_dir: '/data/chatgpt-auth' });
-    expect(() => parseConfig('llm:\n  chatgpt_fallback:\n    auth_dir: relative')).toThrow('absolute path');
-  });
-
-  it('rejects the removed ocr.tools_file key', () => {
-    expect(() => parseConfig('ocr:\n  tools_file: /app/config/ocr-tools-no-search.json')).toThrow('tools_file was removed');
-  });
-
-  it('selects the review engine globally and per repository', () => {
-    const c = parseConfig('repositories:\n  "o/trial":\n    review:\n      engine: pi');
-    expect(c.review.engine).toBe('ocr');
-    expect(c.pi).toEqual({ find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: [{ thinking: { type: 'disabled' } }] });
-    expect(resolveRepoConfig(c, 'o', 'other').review.engine).toBe('ocr');
-    expect(resolveRepoConfig(c, 'o', 'trial').review.engine).toBe('pi');
+  it('validates the pi settings', () => {
+    expect(defaultConfig().pi).toEqual({ find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: [{ thinking: { type: 'disabled' } }] });
     expect(() => parseConfig('pi:\n  no_thinking_params:\n    - max_tokens: 9')).toThrow('must not set');
-    expect(() => parseConfig('review:\n  engine: pi\nllm:\n  use_anthropic: true')).toThrow('chat-completions');
+  });
+
+  it('still loads a config written for the removed OCR engine', () => {
+    const c = parseConfig('review:\n  engine: ocr\nocr:\n  timeout_minutes: 30\nllm:\n  use_anthropic: false\nrepositories:\n  "o/r":\n    review:\n      engine: pi\n      auto: false');
+    expect(c).not.toHaveProperty('ocr');
+    expect(resolveRepoConfig(c, 'o', 'r').review.auto).toBe(false);
   });
 
   it('rejects unknown gate modes', () => {
@@ -60,8 +42,6 @@ app:
 review:
   auto: false
   review_drafts: true
-ocr:
-  concurrency: 16
 llm:
   model: deepseek-v4-flash
 gate:
@@ -72,7 +52,6 @@ security:
 `);
     expect(c.review.auto).toBe(false);
     expect(c.review.review_drafts).toBe(true);
-    expect(c.ocr.concurrency).toBe(16);
     expect(c.gate.mode).toBe('check');
     expect(c.gate.block_categories).toEqual(['bug']);
     expect(c.security.auto_review_external_prs).toBe(true);

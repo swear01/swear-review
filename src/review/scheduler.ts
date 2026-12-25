@@ -1,5 +1,6 @@
 import type { ServiceContext } from '../context.js';
 import { ReviewQueue } from './queue.js';
+import { PI_ENGINE_VERSION } from './pi-engine.js';
 import { resolveRepoConfig } from '../config/load.js';
 import { parseSwearCommand, isAllowedRole } from '../commands/parser.js';
 import { postReply } from '../github/comments.js';
@@ -290,9 +291,7 @@ export class Scheduler {
           `Last successful review (any): ${prRow?.last_successful_review_sha ? `\`${prRow.last_successful_review_sha.slice(0, 7)}\`` : '—'}`,
           `Current job status: ${latestJob?.status ?? 'none'}`,
           `Gate mode: ${resolved.gate.mode}${repoState.ruleset_state !== 'unmanaged' ? ` (ruleset: ${repoState.ruleset_state})` : ''}`,
-          ...(resolved.review.engine === 'pi'
-            ? ['Engine: Pi']
-            : [`OCR version: ${resolved.ocr.version}`, `Concurrency: ${resolved.ocr.concurrency}`]),
+          `Engine: ${PI_ENGINE_VERSION}`,
           `Model: ${resolved.llm.model}`,
         ];
         await postReply(octokit, this.ctx.log, { owner, repo: name, prNumber, body: lines.join('\n') });

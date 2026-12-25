@@ -367,13 +367,13 @@ export class Database {
     status: RunStatus,
     findingCount: number,
     errorMessage: string | null,
-    meta?: { ocrVersion?: string | null; model?: string | null },
+    meta?: { engine?: string | null; model?: string | null },
   ): void {
     this.db
       .prepare(
         `UPDATE review_runs SET status=?, completed_at=?, finding_count=?, error_message=?, ocr_version=COALESCE(?, ocr_version), model=COALESCE(?, model) WHERE id=?`
       )
-      .run(status, new Date().toISOString(), findingCount, errorMessage, meta?.ocrVersion ?? null, meta?.model ?? null, id);
+      .run(status, new Date().toISOString(), findingCount, errorMessage, meta?.engine ?? null, meta?.model ?? null, id);
   }
 
   getRun(id: number): RunRecord | null {

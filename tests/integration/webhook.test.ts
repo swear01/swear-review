@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import Fastify from 'fastify';
 import { WebhookVerifier } from '../../src/github/webhooks.js';
 import { buildServer } from '../../src/server.js';
+import { fakeReview } from '../helpers/fake-review.js';
 import { createHarness, prEventPayload, waitFor } from '../helpers/harness.js';
 import { FakeGitHubApi } from '../helpers/fake-github.js';
 
@@ -22,7 +23,7 @@ describe('webhook endpoint', () => {
     github = new FakeGitHubApi();
     github.permission = 'admin';
     github.prHeadSha = '1111111111111111111111111111111111111111';
-    harness = createHarness(FakeGitHubApi.config({ binary: 'false' }), github);
+    harness = createHarness(FakeGitHubApi.config(), github, fakeReview().review);
     app = buildServer({
       context: harness.ctx,
       scheduler: harness.scheduler,

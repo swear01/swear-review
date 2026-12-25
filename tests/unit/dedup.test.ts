@@ -93,7 +93,7 @@ describe('isDuplicate', () => {
   });
 
   it('dedups same location + category even when LLM prose differs between runs', () => {
-    // Regression from production E2E: OCR re-reports the same bug at the same
+    // Regression from production E2E: a review re-reports the same bug at the same
     // lines with entirely different wording on the next full review.
     const f = { path: 'src/a.ts', startLine: 11, endLine: 13, category: 'bug', message: 'The change adds `- 1` to the returned value, so average no longer returns the mean.' };
     const fp = fingerprintFinding({ ...ctx, ...f });

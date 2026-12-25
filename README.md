@@ -1,8 +1,8 @@
 # Swear Review
 
 A self-hosted GitHub App that gives every pull request an independent AI review
-through [Alibaba Open Code Review (OCR)](https://github.com/alibaba/open-code-review)
-and an OpenAI-compatible LLM endpoint. It publishes native GitHub inline
+from read-only [Pi](https://github.com/earendil-works/pi) agents and an
+OpenAI-compatible LLM endpoint. It publishes native GitHub inline
 comments, a sticky summary, and a Check Run.
 
 Swear Review is deliberately a thin product layer:
@@ -11,9 +11,9 @@ Swear Review is deliberately a thin product layer:
 GitHub PR webhook
       │
       ▼
-checkout → queue → OCR 1.9.x → findings
-      │                         │
-      └────── GitHub API ◀──────┘
+queue → checkout → find → verify → merge duplicates
+                                      │
+              ┌────── GitHub API ◀────┘
               │
               ├─ inline review comments
               ├─ sticky summary comment
@@ -35,9 +35,9 @@ checkout → queue → OCR 1.9.x → findings
 - **Optional merge gates** — `off`, `check`, or `managed` per repository.
 - **Abuse protection** — automatic reviews of external contributors are disabled
   by default, and manual commands require repository write-level permission.
-- **Docs-only PR support** — OCR's `status: skipped` result is treated as a
-  successful empty review when no selectable files exist.
-- **Fail-closed infrastructure errors** — provider, checkout, OCR, and GitHub
+- **Empty reviews pass** — a PR that changes only binaries or lockfiles is a
+  successful review without findings. Documentation is reviewed.
+- **Fail-closed infrastructure errors** — provider, checkout, review, and GitHub
   publication failures do not become fake successful reviews.
 
 ## Architecture
@@ -48,21 +48,17 @@ checkout → queue → OCR 1.9.x → findings
 | GitHub | `@octokit/app`, `@octokit/webhooks` |
 | HTTP | Fastify |
 | Persistence | SQLite (`node:sqlite`) |
-| Review engine | `@alibaba-group/open-code-review@1.14.11` |
+| Review engine | `@earendil-works/pi-coding-agent`, in the service process |
 | Model endpoint | OpenCode Go by default, `deepseek-v4-flash` |
 | Deployment | Docker Compose or a systemd service |
-
-The OCR release is pinned because its JSON output is a compatibility boundary.
-The adapter has a real-output contract fixture and must be updated deliberately
-when OCR changes.
 
 ## Requirements
 
 - Node.js 24 or newer
-- Git 2.41 or newer (required by OCR's partial-clone workflow)
-- Docker Engine + Compose (recommended), or Node.js and the OCR CLI
+- Git 2.41 or newer (partial clones)
+- Docker Engine + Compose (recommended), or Node.js with `rg` and `fd`
 - A GitHub App with a publicly reachable HTTPS webhook endpoint
-- An OpenAI-compatible LLM endpoint and server-side credential
+- A DeepSeek-style chat-completions LLM endpoint and server-side credential
 
 ## Quick start with Docker
 
@@ -142,7 +138,6 @@ Important defaults:
 review:
   auto: true
   default_mode: full
-  engine: ocr           # ocr | pi, see "Review engines"
   review_drafts: false
   triggers:
     opened: true
@@ -150,17 +145,10 @@ review:
     reopened: true
     ready_for_review: true
 
-ocr:
-  version: "1.14.11"
-  concurrency: 16       # fixed per deployment; no adaptive fallback
-  timeout_minutes: 15   # per-task deadline is this x review rounds
-  # effort: medium      # low | medium | high = 1 | 2 | 3 review rounds
-  hard_timeout_minutes: 45
-
-pi:                     # used when the engine is pi
-  find_seconds: 240
-  verify_seconds: 75
-  split: 1
+pi:
+  find_seconds: 240     # soft time limit of each finding pass
+  verify_seconds: 75    # soft time limit for checking one finding
+  split: 1              # 1-4 groups of files, three passes each
 
 publication:
   deduplicate: true
@@ -180,23 +168,6 @@ gate:
   fail_closed_on_review_error: true
 ```
 
-`ocr.concurrency` is fixed for each process configuration; the service does not
-silently fall back from 16 to 8 or 4. Smaller deployments may choose a lower
-explicit value after measuring their memory and provider limits.
-OCR 1.13.8 removed `ocr review --tools`, so the former no-search tool set
-(`ocr.tools_file`) is gone, and a config that still sets it fails at startup.
-Protection on very large PRs now relies on OCR's own `file_read` result bounds
-and the token budget, not on removing `code_search`.
-
-OCR reviews CUDA (`.cu`, `.cuh`) and HIP (`.hip`) files natively with its
-built-in GPU rules. These are static checks; they do not replace GPU tests.
-
-DeepSeek remains the primary model. Optional `llm.chatgpt_fallback` retries the
-same commit range once after OCR reports exhausted HTTP 429 retries and only
-provider failures. Both attempts share the original hard timeout and fixed
-concurrency. Other errors do not trigger fallback. ChatGPT credentials stay in a
-private persistent auth store; see [setup and limits](docs/deployment.md#chatgpt-quota-fallback).
-
 Repository overrides use the precedence:
 
 ```text
@@ -215,34 +186,24 @@ repositories:
       auto: false
 ```
 
-### Review engines
+### How a review works
 
-`review.engine` selects the engine, globally or per repository
-(`repositories."owner/repo".review.engine`), so one repository can try `pi`
-while the others stay on `ocr`.
+Three agents read the checkout in parallel for wrong results, state over time,
+and broken contracts. A separate agent then tries to refute each finding, and a
+last step merges duplicates.
 
-- **`ocr`** (default) — Alibaba Open Code Review, run as one process per PR.
-- **`pi`** — read-only [Pi](https://github.com/earendil-works/pi) agents inside
-  the service process. Three agents read the checkout in parallel for wrong
-  results, state over time, and broken contracts. A separate agent then tries to
-  refute each finding, and a last step merges duplicates.
+- A pass stops near `pi.find_seconds` and answers from its notes. A pass without
+  an answer is retried once; if that fails, the review is incomplete.
+- `pi.split: 2` to `4` divides the changed files into groups of similar size that
+  each get their own three passes. Large PRs are read more closely, at the cost of
+  more parallel model requests; a PR with one file stays at three passes.
+- Binaries and lockfiles are not reviewed. The largest files beyond 800,000 diff
+  characters are read by the agents instead of attached; the summary names both.
 
-The Pi engine:
-
-- reviews documentation too, so a docs-only PR is not `skipped`;
-- stops each pass near `pi.find_seconds` and has it answer from its notes. A pass
-  without an answer is retried once; if that fails, the review is incomplete and
-  the check fails like a partial OCR run;
-- does not review binaries and lockfiles. The largest files beyond 800,000 diff
-  characters are read by the agents instead of attached; the summary names both;
-- needs a DeepSeek-style chat-completions endpoint (`llm.use_anthropic: false`)
-  and does not use `llm.chatgpt_fallback`, `.opencodereview/rule.json` or any
-  `ocr.*` setting;
-- reads the same `.opencodereview/background.md` (first 8,000 bytes).
-
-`pi.split: 2` to `4` divides the changed files among more agents. With a lower
-`find_seconds` this is faster, but in our comparison it found less and reported
-more noise.
+An incomplete review still publishes its findings, but does not advance the last
+successful review SHA. The check fails, or stays neutral when
+`fail_closed_on_review_error` is disabled. With `gate.mode: off`, a successful
+check means that the review finished, not that there were no findings.
 
 ### Merge gates
 
@@ -273,36 +234,15 @@ Assist reviews currently publish GitHub comments/reviews rather than a stable
 successful check, so configure a Codex/Gemini Action or status bridge before
 including them in a hard gate.
 
-### OCR status `skipped`
-
-OCR can return `status: skipped` with `Review skipped: no items were selected.`
-when a diff contains no selectable review files, such as a documentation-only
-PR. Swear Review treats that as a successful empty review, publishes the reason
-in the summary and Check Run, and does not block the PR.
-
 ## Using the bot
 
-Repositories can commit `.opencodereview/background.md` to supply requirements
-via OCR's `--background-file`. The file must resolve to a regular file inside
-the checkout. This is contributor-controlled context from the PR head, like
-OCR's repository rules; it is not a trusted reviewer policy. Include changes to
-this file in review and validate findings against the approved requirements.
-Keep the background concise: OCR recommends at most 2,000
-characters and rejects content over 8,000 characters. For spec-to-RTL reviews,
-summarize the approved behavior and name the tracked refined spec, decision
-log, architecture, RTL, and verification files for the reviewer to read.
-
-OCR reads `.opencodereview/rule.json` automatically. Its `include` patterns can
-enable Markdown and testbenches, but cannot restore files filtered earlier by
-`.gitignore`; review deliverables must be tracked and not ignored. Keep the
-built-in Verilog rules unless a project deliberately replaces them.
-
-Partial/cancelled results, failed coverage items, and nonzero OCR exits are
-review failures. Available findings are still published, but these runs do not
-advance the last successful review SHA. The check fails by default, or stays
-neutral when `fail_closed_on_review_error` is disabled. A skipped review still
-means no files were selected, and a successful check with `gate.mode: off`
-means execution succeeded, not that there were no findings.
+Repositories can commit `.opencodereview/background.md` to supply requirements;
+the first 8,000 bytes are used. The file must resolve to a regular file inside
+the checkout. This is contributor-controlled context from the PR head, not a
+trusted reviewer policy. Include changes to this file in review and validate
+findings against the approved requirements. For spec-to-RTL reviews, summarize
+the approved behavior and name the tracked refined spec, decision log,
+architecture, RTL, and verification files for the reviewer to read.
 
 Automatic reviews run for the configured pull-request events. Each automatic
 review covers the full merge-base-to-HEAD range.
@@ -314,7 +254,7 @@ Commands are entered as PR conversation comments:
 | `/swear-review` | Full PR review |
 | `/swear-review full` | Full PR review |
 | `/swear-review incremental` | Review `last successful review → HEAD`; falls back to full |
-| `/swear-review status` | Show head, review, job, gate, OCR, and model state |
+| `/swear-review status` | Show head, review, job, gate, engine, and model state |
 | `/swear-review help` | Show available commands |
 
 Manual commands require OWNER, ADMIN, MAINTAIN, or WRITE permission. External
@@ -329,7 +269,6 @@ See **[`docs/deployment.md`](docs/deployment.md)** for:
 
 - Docker and Git-backed systemd deployment
 - secret handling and backups
-- OCR upgrades and contract tests
 - safe release/rollback steps
 - health and readiness verification
 - production troubleshooting
@@ -338,7 +277,7 @@ The Oracle release path is `./scripts/deploy-oracle.sh <ref>`; it fetches a clea
 Git checkout, runs the test/build gate, reloads systemd, restarts the service,
 and verifies both health endpoints.
 
-The short version for an OCR or application release is:
+The short version for a release is:
 
 ```bash
 npm ci
@@ -361,24 +300,8 @@ npm run dev
 ```
 
 The test suite covers command parsing, config precedence, queue superseding,
-deduplication, gate policy, webhook validation, OCR contract parsing, and the
-full webhook → queue → checkout → OCR → publication pipeline.
-
-When upgrading OCR:
-
-1. Install the candidate OCR version in an isolated environment.
-2. Capture representative JSON for complete, failed, partial, cancelled, and
-   skipped runs.
-3. Update the adapter contract and fixtures.
-4. Run the full test suite and Docker verification workflow.
-5. Only then change the pinned version in `Dockerfile`, `package.json`, and
-   `config.example.yaml`.
-
-The `ocr-v1.14.11-*.json` contract fixtures are captures from isolated runs of
-the real binary against a local stub LLM: complete, provider-failed, token-budget
-partial, cancelled, skipped, and HTTP 429 (quota). OCR exits non-zero for failed,
-cancelled and quota runs and 0 for complete, skipped and budget-only partial runs;
-the worker parses stdout regardless of the exit code.
+deduplication, gate policy, webhook validation, the Pi engine against a fake model
+server, and the full webhook → queue → checkout → review → publication pipeline.
 
 ## Operational endpoints
 

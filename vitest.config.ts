@@ -6,7 +6,5 @@ export default defineConfig({
     testTimeout: 120_000,
     hookTimeout: 60_000,
     pool: 'forks',
-    // Integration tests that need the OCR binary / network are opt-in via env.
-    // By default run the fast unit + local integration suite.
   },
 });

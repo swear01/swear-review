@@ -1,12 +1,10 @@
 import type { ServiceContext } from '../context.js';
-import type { JobRecord, ReviewMode, Finding } from '../types.js';
+import type { JobRecord, ReviewMode, ReviewResult, Finding } from '../types.js';
 import { buildCommentBody, findingToInlineComment, postInlineComments, type PublishedInlineComment } from '../github/reviews.js';
 import { upsertStickySummary } from '../github/comments.js';
 import { fingerprintFinding, isDuplicate, type PublishedCommentRow } from './dedup.js';
-import { engineLine } from '../github/checks.js';
 import { countByCategory } from '../gate/policy.js';
 import { ReviewError } from '../util/errors.js';
-import type { OcrResult } from '../types.js';
 
 export interface PublishResult {
   stale: boolean;
@@ -22,7 +20,7 @@ export interface PublishResult {
 export interface PublishInput {
   job: JobRecord;
   runId: number;
-  ocr: OcrResult;
+  review: ReviewResult;
   mode: ReviewMode;
   gateMode: string;
   blocking: boolean;
@@ -40,7 +38,7 @@ export interface PublishInput {
  */
 export async function publishReviewResult(ctx: ServiceContext, input: PublishInput): Promise<PublishResult> {
   const { config, db, log, metrics, github } = ctx;
-  const { job, runId, ocr } = input;
+  const { job, runId, review } = input;
   const owner = job.repo_owner;
   const repo = job.repo_name;
   const prNumber = job.pr_number;
@@ -60,7 +58,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
     return { stale: true, totalFindings: 0, deduped: 0, inlinePublished: 0, inlineFailed: 0, routedToSummary: 0, counts: {}, summaryCommentId: null };
   }
 
-  const findings = ocr.comments;
+  const findings = review.comments;
   const counts = countByCategory(findings);
 
   // ---- 2. dedup ------------------------------------------------------------
@@ -120,9 +118,8 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
     })),
     batchSize: config.publication.comment_batch_size,
     mode: input.mode,
-    ocrVersion: ocr.ocrVersion ?? config.ocr.version,
-    engine: ocr.engine,
-    model: ocr.model ?? config.llm.model,
+    engine: review.engine,
+    model: review.model,
   });
 
   // record published comments
@@ -160,9 +157,8 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
   if (config.publication.sticky_summary) {
     const body = buildSummaryBody({
       mode: input.mode,
-      model: ocr.model ?? config.llm.model,
-      ocrVersion: ocr.ocrVersion ?? config.ocr.version,
-      engine: ocr.engine,
+      model: review.model,
+      engine: review.engine,
       headSha: job.head_sha,
       counts,
       total: findings.length,
@@ -170,7 +166,7 @@ export async function publishReviewResult(ctx: ServiceContext, input: PublishInp
       routedToSummary: routedToSummary.length,
       routedFindings: routedToSummary.map((r) => r.finding),
       status: input.reviewError ? 'Failed' : 'Completed',
-      statusDetail: input.reviewError ?? (ocr.status === 'skipped' || ocr.engine === 'pi' ? ocr.message : undefined),
+      statusDetail: input.reviewError ?? review.message,
       gateMode: input.gateMode,
       blocking: input.blocking,
       blockReason: input.blockReason,
@@ -211,8 +207,7 @@ const MAX_SUMMARY_CHARS = 60_000;
 export function buildSummaryBody(input: {
   mode: ReviewMode;
   model: string;
-  ocrVersion: string;
-  engine?: 'pi';
+  engine: string;
   headSha: string;
   counts: Record<string, number>;
   total: number;
@@ -228,7 +223,7 @@ export function buildSummaryBody(input: {
   const lines: string[] = [];
   lines.push(`Mode: ${input.mode === 'full' ? 'Full PR' : 'Incremental'}`);
   lines.push(`Model: ${input.model}`);
-  lines.push(engineLine(input.ocrVersion, input.engine));
+  lines.push(`Engine: ${input.engine}`);
   lines.push(`Commit: ${input.headSha.slice(0, 7)}`);
   lines.push('');
   lines.push('Findings:');

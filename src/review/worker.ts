@@ -1,50 +1,39 @@
-import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { AppConfig } from '../config/schema.js';
 import type { ServiceContext } from '../context.js';
-import type { JobRecord, OcrResult } from '../types.js';
+import type { JobRecord, ReviewResult } from '../types.js';
 import type { Logger } from '../util/logger.js';
 import { checkoutRepository, cleanupWorkspace, buildGitEnv, type CheckoutResult } from './checkout.js';
-import type { PiAgentRunner } from './pi-agent.js';
-import { runOcr, createOcrHome, type OcrRunInput, type OcrProcessResult } from './ocr-runner.js';
-import { fingerprintFinding, isDuplicate } from './dedup.js';
-import { parseOcrOutput } from './ocr-adapter.js';
+import { PiAgentRunner } from './pi-agent.js';
+import { PI_ENGINE_VERSION, runPiReview } from './pi-engine.js';
 import { publishReviewResult } from './publisher.js';
 import { computeGateDecision } from '../gate/policy.js';
 import { reconcileGateForRepository } from '../gate/managed-gate.js';
 import { reconcileProviderGateForPullRequest } from '../gate/provider-gate.js';
-import { createCheckRun, completeCheckRun, engineLine, renderCheckOutputText } from '../github/checks.js';
+import { createCheckRun, completeCheckRun, renderCheckOutputText } from '../github/checks.js';
 import { upsertStickySummary } from '../github/comments.js';
 import { resolveRepoConfig } from '../config/load.js';
 import { ReviewError } from '../util/errors.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-interface EngineRun {
+export interface ReviewRun {
   job: JobRecord;
   resolved: AppConfig;
   checkout: CheckoutResult;
+  /** First commit of the reviewed range; the job's head is the last. */
   fromSha: string;
   token: string;
-  ac: AbortController;
-  runId: number;
-  checkRunId: number;
+  signal: AbortSignal;
   log: Logger;
-  setAttemptedModel: (model: string) => void;
 }
 
-interface EngineOutcome {
-  result: OcrResult;
-  /** Set when the review is incomplete. */
-  reviewError?: string;
-}
+/** Reviews one checked-out range. A `failed` result or an exception fails the job. */
+export type ReviewFn = (run: ReviewRun) => Promise<ReviewResult>;
 
 /**
  * Review worker: claims jobs from the SQLite queue and executes them with up
  * to `workers.max_review_jobs` concurrent PR-level jobs.
- *
- * Note: this is a *service* resource cap. It is NOT a model-concurrency
- * fallback — OCR keeps its fixed `--concurrency 16`.
  */
 export class Worker {
   private active = new Map<number, AbortController>();
@@ -53,7 +42,11 @@ export class Worker {
   private stopRequested = false;
   private piRunner: Promise<PiAgentRunner> | undefined;
 
-  constructor(private readonly ctx: ServiceContext) {}
+  private readonly review: ReviewFn;
+
+  constructor(private readonly ctx: ServiceContext, review?: ReviewFn) {
+    this.review = review ?? ((run) => this.reviewWithPi(run));
+  }
 
   /** Called by the scheduler when a newer commit supersedes a running job. */
   requestCancel(jobId: number): void {
@@ -111,7 +104,6 @@ export class Worker {
     let checkRunId: number | null = null;
     let workspaceDir: string | null = null;
     const startedAt = Date.now();
-    let attemptedModel: string | undefined;
 
     try {
       // Cancellation requested before this job registered its controller.
@@ -129,7 +121,6 @@ export class Worker {
 
       this.ctx.metrics.reviewsTotal.inc({ repo: `${job.repo_owner}/${job.repo_name}`, mode: job.mode });
       const resolved = resolveRepoConfig(this.ctx.config, job.repo_owner, job.repo_name);
-      attemptedModel = resolved.llm.model;
       const octokit = await this.ctx.github.getOctokit(job.installation_id);
 
       // Check Run — always created (spec §22).
@@ -157,7 +148,7 @@ export class Worker {
       });
       this.ctx.db.setJobStatus(job.id, 'running', { reviewRunId: runId });
 
-      // A queued job can wait a long time; skip it before checkout/OCR if the PR
+      // A queued job can wait a long time; skip it before checkout if the PR
       // moved on. Fail open: if GitHub is unreachable, review anyway (the
       // publisher re-checks before publishing).
       let currentHead: string | undefined;
@@ -197,22 +188,16 @@ export class Worker {
       throwIfAborted(ac.signal);
 
       // ---- engine ----------------------------------------------------------
-      const run: EngineRun = { job, resolved, checkout, fromSha, token, ac, runId, checkRunId, log, setAttemptedModel: (model) => { attemptedModel = model; } };
-      const outcome = resolved.review.engine === 'pi' ? await this.reviewWithPi(run) : await this.reviewWithOcr(run);
-      if (!outcome) return;
-      const { result: ocr, reviewError } = outcome;
+      const review = await this.review({ job, resolved, checkout, fromSha, token, signal: ac.signal, log });
+      if (review.status === 'failed') throw new ReviewError('review', `Review failed: ${review.message ?? 'unknown error'}`);
+      // A missing pass is an incomplete review, never a clean one.
+      const reviewError = review.status === 'partial' ? `Review incomplete: ${review.message}` : undefined;
 
-      const findings = ocr.comments;
+      const findings = review.comments;
       this.ctx.metrics.findingsTotal.inc({ repo: `${job.repo_owner}/${job.repo_name}` }, findings.length);
       log.info(
-        {
-          findingCount: findings.length,
-          ocrVersion: ocr.ocrVersion ?? resolved.ocr.version,
-          model: ocr.model ?? resolved.llm.model,
-          elapsedMs: ocr.elapsedMs,
-          coverage: ocr.coverage,
-        },
-        'OCR review complete',
+        { findingCount: findings.length, engine: review.engine, model: review.model, elapsedMs: review.elapsedMs, coverage: review.coverage },
+        'review passes finished',
       );
 
       throwIfAborted(ac.signal);
@@ -235,7 +220,7 @@ export class Worker {
       const publish = await publishReviewResult(this.ctx, {
         job,
         runId,
-        ocr,
+        review,
         mode: job.mode,
         gateMode: resolved.gate.mode,
         blocking: gateDecision.blocking,
@@ -261,23 +246,22 @@ export class Worker {
           summary: gateDecision.reason,
           text: renderCheckOutputText({
             mode: job.mode === 'full' ? 'Full' : 'Incremental',
-            model: ocr.model ?? resolved.llm.model,
-            ocrVersion: ocr.ocrVersion ?? resolved.ocr.version,
-            engine: ocr.engine,
+            model: review.model,
+            engine: review.engine,
             findingsCount: publish.totalFindings,
             durationSec,
             counts: publish.counts,
             statusLine: reviewError ? 'incomplete' : gateDecision.conclusion === 'success' ? 'completed' : gateDecision.conclusion,
             extra: reviewError ?? ([
-              ocr.status === 'skipped' || ocr.engine === 'pi' ? ocr.message : undefined,
+              review.message,
               gateDecision.blocking ? `Blocking categories: ${resolved.gate.block_categories.join(', ')}` : undefined,
             ].filter(Boolean).join('\n') || undefined),
           }),
         },
       });
       this.ctx.db.completeRun(runId, reviewError ? 'failed' : 'completed', publish.totalFindings, reviewError ?? null, {
-        ocrVersion: ocr.ocrVersion ?? resolved.ocr.version,
-        model: ocr.model ?? resolved.llm.model,
+        engine: review.engine,
+        model: review.model,
       });
       this.ctx.db.setJobStatus(job.id, reviewError ? 'failed' : 'completed', { finished: true });
       if (!reviewError) {
@@ -287,8 +271,7 @@ export class Worker {
       await this.reconcileAnyProviderGate(job, resolved, log).catch((err) => log.warn({ err: (err as Error).message }, 'provider gate reconciliation failed'));
 
       if (reviewError) {
-        this.ctx.metrics.reviewsFailed.inc({ repo: `${job.repo_owner}/${job.repo_name}`, kind: resolved.review.engine });
-        if (resolved.review.engine === 'ocr') this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
+        this.ctx.metrics.reviewsFailed.inc({ repo: `${job.repo_owner}/${job.repo_name}`, kind: 'incomplete' });
       } else {
         this.ctx.metrics.reviewsSuccess.inc({ repo: `${job.repo_owner}/${job.repo_name}`, mode: job.mode });
       }
@@ -303,8 +286,8 @@ export class Worker {
           deduped: publish.deduped,
           routed: publish.routedToSummary,
           conclusion: gateDecision.conclusion,
-          ocrVersion: ocr.ocrVersion ?? resolved.ocr.version,
-          model: ocr.model ?? resolved.llm.model,
+          engine: review.engine,
+          model: review.model,
         },
         reviewError ? 'review incomplete' : 'review completed',
       );
@@ -313,7 +296,7 @@ export class Worker {
         await this.cancelJob(job, runId, checkRunId, ac, 'superseded (cancelled)', log);
         return;
       }
-      await this.failJob(job, runId, checkRunId, err as Error, log, startedAt, attemptedModel);
+      await this.failJob(job, runId, checkRunId, err as Error, log, startedAt);
     } finally {
       if (workspaceDir) cleanupWorkspace(workspaceDir);
       this.active.delete(job.id);
@@ -321,121 +304,7 @@ export class Worker {
     }
   }
 
-  /** Returns null when the job was cancelled and already closed. */
-  private async reviewWithOcr(run: EngineRun): Promise<EngineOutcome | null> {
-    const { job, resolved, checkout, fromSha, token, ac, runId, checkRunId, log } = run;
-    const homeDir = createOcrHome(checkout.workspaceDir);
-    mkdirSync(homeDir, { recursive: true });
-    const ocrStartedAt = Date.now();
-    const input: OcrRunInput = {
-      baseSha: fromSha,
-      headSha: job.head_sha,
-      concurrency: resolved.ocr.concurrency,
-      timeoutMinutes: resolved.ocr.timeout_minutes,
-      effort: resolved.ocr.effort,
-      hardTimeoutMinutes: resolved.ocr.hard_timeout_minutes,
-      binary: this.ctx.config.ocr.binary || 'ocr',
-      repoDir: checkout.repoDir,
-      homeDir,
-      ocrEnv: {
-        // OCR's git subprocesses lazy-fetch blobs in a partial clone;
-        // without this auth the diff resolution fails with 0 selected files.
-        ...buildGitEnv(token),
-        OCR_LLM_URL: resolved.llm.url,
-        OCR_LLM_TOKEN: this.ctx.opencodeKey,
-        OCR_LLM_MODEL: resolved.llm.model,
-        OCR_USE_ANTHROPIC: String(resolved.llm.use_anthropic),
-        ...resolved.ocr.extra_env,
-      },
-      signal: ac.signal,
-      log,
-    };
-    let proc = await runOcr(input);
-
-    if (ac.signal.aborted || proc.killed) {
-      await this.cancelJob(job, runId, checkRunId, ac, proc.timedOut ? 'timed out' : 'superseded (cancelled)', log);
-      return null;
-    }
-
-    let ocr;
-    try {
-      ocr = parseOcrOutput(proc.stdout);
-    } catch (err) {
-      this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
-      throw new ReviewError('parse', (err as Error).message);
-    }
-
-    let fallbackError: string | undefined;
-    const fallback = resolved.llm.chatgpt_fallback;
-    if (fallback && isGatewayQuotaExhaustion(proc, ocr)) {
-      const primary = ocr;
-      const primaryProc = proc;
-      const remainingMinutes = resolved.ocr.hard_timeout_minutes - (Date.now() - ocrStartedAt) / 60_000;
-      if (remainingMinutes > 0) {
-        throwIfAborted(ac.signal);
-        let attemptedModel = fallback.model ?? 'ChatGPT (account default)';
-        run.setAttemptedModel(attemptedModel);
-        log.warn({ model: attemptedModel }, 'DeepSeek gateway rate-limit retries exhausted; attempting ChatGPT once');
-        try {
-          proc = await runOcr({ ...input, chatgpt: fallback, homeDir: createOcrHome(checkout.workspaceDir) + '-chatgpt', hardTimeoutMinutes: remainingMinutes });
-          if (proc.killed && !ac.signal.aborted && primary.comments.length > 0) {
-            throw new ReviewError('ocr', proc.timedOut ? 'ChatGPT fallback timed out' : 'ChatGPT fallback was interrupted');
-          }
-          if (ac.signal.aborted || proc.killed) {
-            await this.cancelJob(job, runId, checkRunId, ac, proc.timedOut ? 'timed out' : 'superseded (cancelled)', log);
-            return null;
-          }
-          ocr = parseOcrOutput(proc.stdout);
-          attemptedModel = ocr.model ?? attemptedModel;
-          run.setAttemptedModel(attemptedModel);
-          ocr.model ??= attemptedModel;
-          if (!['complete', 'success'].includes(ocr.status)
-            || (ocr.coverage?.completed ?? 0) < (primary.coverage?.selected ?? 1)
-            || (ocr.coverage?.failed ?? 0) > 0) {
-            fallbackError = 'ChatGPT fallback did not complete the selected PR range';
-          }
-        } catch (err) {
-          if (ac.signal.aborted || primary.comments.length === 0) throw err;
-          fallbackError = `ChatGPT fallback failed: ${(err as Error).message}`;
-          ocr = primary;
-          proc = primaryProc;
-        }
-        if (primary.comments.length > 0) {
-          const existing = ocr.comments.map((f) => ({
-            path: f.path, start_line: f.startLine ?? null, end_line: f.endLine ?? null,
-            category: f.category ?? null, body: f.message,
-            fingerprint: fingerprintFinding({ owner: job.repo_owner, repo: job.repo_name, prNumber: job.pr_number, ...f }),
-          }));
-          const retained = primary.comments.filter((f) => !isDuplicate(existing, f,
-            fingerprintFinding({ owner: job.repo_owner, repo: job.repo_name, prNumber: job.pr_number, ...f })));
-          ocr.comments = [...ocr.comments, ...retained];
-          ocr.model = `${primary.model ?? resolved.llm.model} + ${attemptedModel}`;
-          if (ocr.status === 'failed') ocr.status = 'partial';
-        }
-      }
-    }
-
-    if (ocr.status === 'failed') {
-      this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
-      throw new ReviewError('ocr', `OCR review failed: ${ocr.message ?? 'unknown error'}`);
-    }
-    if (ocr.status === 'skipped') {
-      // OCR selected no files (e.g. docs-only PR): benign empty review.
-      log.info({ message: ocr.message }, 'OCR skipped (no items selected)');
-    }
-    if (ocr.configuredConcurrency !== undefined && ocr.configuredConcurrency !== resolved.ocr.concurrency) {
-      log.warn({ ocrConcurrency: ocr.configuredConcurrency, expected: resolved.ocr.concurrency }, 'OCR reported unexpected concurrency');
-    }
-    const reviewError = fallbackError ?? (proc.exitCode !== 0 || !['complete', 'success', 'skipped'].includes(ocr.status) || (ocr.coverage?.failed ?? 0) > 0
-      ? `OCR review incomplete: status=${ocr.status}, exit=${proc.exitCode}, failed items=${ocr.coverage?.failed ?? 'unknown'}`
-      : undefined);
-    return { result: ocr, reviewError };
-  }
-
-  private async reviewWithPi(run: EngineRun): Promise<EngineOutcome> {
-    const { job, resolved, checkout, fromSha, token, ac, log } = run;
-    // Loaded on first use: an OCR-only service does not pay for the Pi SDK.
-    const [{ PiAgentRunner }, { runPiReview }] = await Promise.all([import('./pi-agent.js'), import('./pi-engine.js')]);
+  private async reviewWithPi({ job, resolved, checkout, fromSha, token, signal, log }: ReviewRun): Promise<ReviewResult> {
     this.piRunner ??= PiAgentRunner.create(
       { url: resolved.llm.url, model: resolved.llm.model, apiKey: this.ctx.opencodeKey, noThinkingParams: resolved.pi.no_thinking_params },
       path.join(this.ctx.config.workers.workspace_dir, 'pi-home'),
@@ -443,7 +312,7 @@ export class Worker {
       this.piRunner = undefined;
       throw err;
     });
-    const result = await runPiReview({
+    return runPiReview({
       runner: await this.piRunner,
       repoDir: checkout.repoDir,
       workspaceDir: checkout.workspaceDir,
@@ -455,12 +324,9 @@ export class Worker {
       verifySeconds: resolved.pi.verify_seconds,
       split: resolved.pi.split,
       blockCategories: resolved.gate.block_categories,
-      signal: ac.signal,
+      signal,
       log,
     });
-    if (result.status === 'failed') throw new ReviewError('pi', `Pi review failed: ${result.message ?? 'unknown error'}`);
-    // A missing pass is an incomplete review, never a clean one.
-    return { result, reviewError: result.status === 'partial' ? `Pi review incomplete: ${result.message}` : undefined };
   }
 
   private async cancelJob(job: JobRecord, runId: number | null, checkRunId: number | null, ac: AbortController, reason: string, log: Logger): Promise<void> {
@@ -551,15 +417,12 @@ export class Worker {
     }
   }
 
-  private async failJob(job: JobRecord, runId: number | null, checkRunId: number | null, err: Error, log: Logger, startedAt: number, attemptedModel?: string): Promise<void> {
+  private async failJob(job: JobRecord, runId: number | null, checkRunId: number | null, err: Error, log: Logger, startedAt: number): Promise<void> {
     const duration = (Date.now() - startedAt) / 1000;
     const kind = err instanceof ReviewError ? err.kind : 'unknown';
-    if (kind === 'ocr' || kind === 'parse') {
-      this.ctx.metrics.ocrProcessFailures.inc({ repo: `${job.repo_owner}/${job.repo_name}` });
-    }
     const resolved = resolveRepoConfig(this.ctx.config, job.repo_owner, job.repo_name);
-    const model = attemptedModel ?? resolved.llm.model;
-    const engine = resolved.review.engine === 'pi' ? 'Engine: Pi' : engineLine(resolved.ocr.version);
+    const model = resolved.llm.model;
+    const engine = `Engine: ${PI_ENGINE_VERSION}`;
     const failClosed = resolved.gate.fail_closed_on_review_error;
 
     if (runId != null) {
@@ -601,11 +464,4 @@ export class Worker {
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new ReviewError('unknown', 'aborted');
-}
-
-function isGatewayQuotaExhaustion(proc: OcrProcessResult, ocr: OcrResult): boolean {
-  const failures = ocr.coverage?.failures ?? [];
-  return !proc.killed && !proc.timedOut && ['failed', 'partial'].includes(ocr.status)
-    && ocr.providerRateLimitExhausted === true && failures.length > 0
-    && failures.every((failure) => failure.classification === 'provider');
 }

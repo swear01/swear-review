@@ -12,7 +12,7 @@ export interface ServiceContext {
   log: Logger;
   metrics: Metrics;
   github: GitHubApi;
-  /** OpenCode Go key — lives only in server env, injected into OCR env. */
+  /** OpenCode Go key — lives only in server env. */
   opencodeKey: string;
   worker: Worker | null;
 }

@@ -1,6 +1,6 @@
 /** Shared domain types for Swear Review. */
 
-/** A normalized review finding produced by the OCR adapter. */
+/** A normalized review finding. */
 export interface Finding {
   path: string;
   startLine?: number;
@@ -46,54 +46,17 @@ export type ReviewGateState =
 
 export type StoredReviewGateState = ReviewGateState | { status: 'legacy'; conclusion: null };
 
-export type OcrFailureClass =
-  | 'provider'
-  | 'timeout'
-  | 'cancelled'
-  | 'configuration'
-  | 'input'
-  | 'budget'
-  | 'panic'
-  | 'unknown';
-
-export interface OcrFailure {
-  path: string;
-  classification: OcrFailureClass;
-  reason?: string;
-}
-
-/** Review result: parsed + validated OCR output (see tests/fixtures/), or the Pi engine's result in the same shape. */
-export interface OcrResult {
-  status: string;
-  /** Engine that produced the result; absent = OCR. */
-  engine?: 'pi';
-  model?: string;
-  message?: string;
-  summary?: {
-    filesReviewed: number;
-    comments: number;
-    totalTokens?: number;
-    inputTokens?: number;
-    outputTokens?: number;
-    elapsed?: string;
-  };
+/** What a review engine run produced. */
+export interface ReviewResult {
+  /** `partial`: at least one pass gave no result. `skipped`: nothing in the diff to review. */
+  status: 'complete' | 'partial' | 'failed' | 'skipped';
+  model: string;
+  /** Engine and version, such as `Pi 1.10.0`. */
+  engine: string;
   comments: Finding[];
-  sessionId?: string;
-  /** OCR release, or the Pi engine's version label. */
-  ocrVersion?: string;
-  configuredConcurrency?: number;
-  /** Every failed logical provider request exhausted retries on HTTP 429. */
-  providerRateLimitExhausted?: boolean;
-  coverage?: {
-    selected: number;
-    completed: number;
-    reused: number;
-    failed: number;
-    waived: number;
-    failures: OcrFailure[];
-  };
+  message?: string;
+  coverage?: { selected: number; completed: number; failed: number };
   elapsedMs?: number;
-  toolCalls?: { total: number; byTool: Record<string, number> };
 }
 
 /** A job row from the SQLite queue. */
@@ -126,6 +89,7 @@ export interface RunRecord {
   mode: ReviewMode;
   base_sha: string;
   head_sha: string;
+  /** Engine and version; the column keeps its original name so a rollback can still read the database. */
   ocr_version: string | null;
   model: string | null;
   started_at: string;

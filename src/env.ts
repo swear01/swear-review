@@ -10,7 +10,6 @@ export interface EnvConfig {
   configPath: string;
   databasePath: string;
   logLevel: string;
-  ocrBinary: string | undefined;
 }
 function required(name: string): string {
   const value = process.env[name];
@@ -46,6 +45,5 @@ export function loadEnv(): EnvConfig {
     configPath: process.env.CONFIG_PATH || '/data/config.yaml',
     databasePath: process.env.DATABASE_PATH || '/data/swear-review.db',
     logLevel: process.env.LOG_LEVEL || 'info',
-    ocrBinary: process.env.OCR_BIN || undefined,
   };
 }

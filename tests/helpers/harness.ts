@@ -6,7 +6,7 @@ import { createLogger } from '../../src/util/logger.js';
 import { Metrics } from '../../src/util/metrics.js';
 import type { ServiceContext } from '../../src/context.js';
 import type { AppConfig } from '../../src/config/schema.js';
-import { Worker } from '../../src/review/worker.js';
+import { Worker, type ReviewFn } from '../../src/review/worker.js';
 import { Scheduler } from '../../src/review/scheduler.js';
 import type { GitHubApi } from '../../src/github/app.js';
 
@@ -20,8 +20,8 @@ export interface TestHarness {
   workspaceDir: string;
 }
 
-/** Builds a full ServiceContext + Worker + Scheduler against temp dirs. */
-export function createHarness(config: AppConfig, github: GitHubApi): TestHarness {
+/** Builds a full ServiceContext + Worker + Scheduler against temp dirs; `review` replaces the Pi engine. */
+export function createHarness(config: AppConfig, github: GitHubApi, review?: ReviewFn): TestHarness {
   const dbPath = path.join(mkdtempSync(path.join(os.tmpdir(), 'swear-db-')), 'test.db');
   const db = new Database(dbPath);
   const log = createLogger(process.env.LOG_LEVEL || 'silent');
@@ -35,7 +35,7 @@ export function createHarness(config: AppConfig, github: GitHubApi): TestHarness
     opencodeKey: 'test-opencode-key',
     worker: null,
   };
-  const worker = new Worker(ctx);
+  const worker = new Worker(ctx, review);
   ctx.worker = worker;
   worker.start();
   const scheduler = new Scheduler(ctx);
