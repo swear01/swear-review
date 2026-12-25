@@ -95,7 +95,7 @@ const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinki
 
 const PiConfigSchema = z
   .object({
-    /** Soft time limit of each finding pass from 400 changed lines on, scaled down to 110 s for smaller PRs; a pass answers at most about two minutes later. */
+    /** Soft time limit of each finding pass from 400 changed lines on, scaled down to 110 s for smaller PRs whose diff is fully attached; a pass answers at most about two minutes later. */
     find_seconds: z.number().int().min(30).max(1800).default(PI_DEFAULTS.find_seconds),
     /** Soft time limit for checking one finding. */
     verify_seconds: z.number().int().min(20).max(600).default(PI_DEFAULTS.verify_seconds),
