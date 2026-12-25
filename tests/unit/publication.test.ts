@@ -22,7 +22,7 @@ function run(count: number, createReview: (lines: number[]) => void, listComment
   } as unknown as InstallationOctokit;
   const sleep = vi.fn(async () => undefined);
   const result = postInlineComments(octokit, log, {
-    owner: 'o', repo: 'r', prNumber: 1, headSha: 'a'.repeat(40), batchSize: 50, mode: 'full', ocrVersion: '1', model: 'm', sleep,
+    owner: 'o', repo: 'r', prNumber: 1, headSha: 'a'.repeat(40), batchSize: 50, mode: 'full', engine: 'Pi 1', model: 'm', sleep,
     comments: Array.from({ length: count }, (_, i) => ({ path: 'a.ts', line: i + 1, body: `finding ${i + 1}` })),
   });
   return { result, posted, create, sleep };
@@ -89,7 +89,7 @@ describe('postInlineComments', () => {
 
 describe('buildSummaryBody routed findings', () => {
   const body = (routedFindings: Finding[]) => buildSummaryBody({
-    mode: 'full', model: 'm', ocrVersion: '1', headSha: 'a'.repeat(40), counts: { bug: routedFindings.length }, total: routedFindings.length,
+    mode: 'full', model: 'm', engine: 'Pi 1', headSha: 'a'.repeat(40), counts: { bug: routedFindings.length }, total: routedFindings.length,
     inlinePublished: 0, routedToSummary: routedFindings.length, routedFindings, status: 'Completed',
   });
   const finding = (i: number, message = `problem ${i}\nsecond line ${i}`): Finding => ({ path: 'a.ts', startLine: i, category: 'bug', severity: 'high', message });

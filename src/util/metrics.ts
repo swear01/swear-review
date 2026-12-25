@@ -80,7 +80,6 @@ export class Metrics {
   readonly reviewsStale: Counter;
   readonly reviewDurationSeconds: Histogram;
   readonly findingsTotal: Counter;
-  readonly ocrProcessFailures: Counter;
   readonly githubPublishFailures: Counter;
   readonly jobsSuperseded: Counter;
   readonly dedupSkipped: Counter;
@@ -96,8 +95,7 @@ export class Metrics {
     this.reviewsCancelled = new CounterImpl('swear_reviews_cancelled', 'Review jobs cancelled (superseded/stale)');
     this.reviewsStale = new CounterImpl('swear_reviews_stale', 'Review results discarded due to stale head');
     this.reviewDurationSeconds = new HistogramImpl('swear_review_duration_seconds', 'Review execution duration');
-    this.findingsTotal = new CounterImpl('swear_findings_total', 'Findings produced by OCR');
-    this.ocrProcessFailures = new CounterImpl('swear_ocr_process_failures', 'OCR process failures');
+    this.findingsTotal = new CounterImpl('swear_findings_total', 'Findings produced by reviews');
     this.githubPublishFailures = new CounterImpl('swear_github_publish_failures', 'GitHub publication failures');
     this.jobsSuperseded = new CounterImpl('swear_jobs_superseded', 'Jobs superseded by newer events');
     this.dedupSkipped = new CounterImpl('swear_dedup_skipped', 'Findings skipped by dedup');
@@ -111,7 +109,7 @@ export class Metrics {
     const out: string[] = [];
     for (const counter of [
       this.reviewsTotal, this.reviewsSuccess, this.reviewsFailed, this.reviewsCancelled,
-      this.reviewsStale, this.findingsTotal, this.ocrProcessFailures,
+      this.reviewsStale, this.findingsTotal,
       this.githubPublishFailures, this.jobsSuperseded, this.dedupSkipped,
       this.webhooksReceived, this.webhookSignatureFailures,
       this.commandsReceived, this.commandsDenied,

@@ -125,8 +125,7 @@ export async function postInlineComments(
     comments: InlineCommentInput[];
     batchSize: number;
     mode: string;
-    ocrVersion: string;
-    engine?: 'pi';
+    engine: string;
     model: string;
     sleep?: (ms: number) => Promise<unknown>;
   },
@@ -151,7 +150,7 @@ export async function postInlineComments(
         pull_number: input.prNumber,
         commit_id: input.headSha,
         event: 'COMMENT',
-        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · ${input.engine === 'pi' ? '' : 'OCR '}${input.ocrVersion} · ${input.model}`,
+        body: `Swear Review — ${input.mode === 'full' ? 'Full PR' : 'Incremental'} review · ${batch.length} comment(s) · ${input.engine} · ${input.model}`,
         comments: batch.map((c) => ({
           path: c.path,
           line: c.line,

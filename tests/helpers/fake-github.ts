@@ -198,10 +198,8 @@ export class FakeGitHubApi implements GitHubApi {
     };
   }
 
-  /** Builds a test ServiceContext config with the mock OCR wired in. */
+  /** Builds a test ServiceContext config. */
   static config(overrides?: {
-    concurrency?: number;
-    binary?: string;
     workspaceDir?: string;
     cloneTemplate?: string;
     partialClone?: boolean;
@@ -209,8 +207,6 @@ export class FakeGitHubApi implements GitHubApi {
     blockCategories?: string[];
   }) {
     const config = defaultConfig();
-    config.ocr.concurrency = overrides?.concurrency ?? 16;
-    config.ocr.binary = overrides?.binary ?? (process.env.MOCK_OCR_BIN ?? '');
     config.workers.workspace_dir = overrides?.workspaceDir ?? '/tmp/swear-review-test';
     config.workers.clone_url_template = overrides?.cloneTemplate ?? 'file:///tmp/swear-review-test-repos/{owner}-{repo}.git';
     config.workers.partial_clone = overrides?.partialClone ?? false;

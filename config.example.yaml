@@ -12,8 +12,6 @@ review:
   # Full review on open/reopen/ready; pushes review only commits since the
   # last successful review (full after a force-push or when a gate is on)
   default_mode: full
-  # Review engine: ocr | pi (see README, "Review engines")
-  engine: ocr
   # Draft PRs: auto review off until ready_for_review (manual commands still work)
   review_drafts: false
   triggers:
@@ -22,30 +20,11 @@ review:
     reopened: true
     ready_for_review: true
 
-ocr:
-  # Pinned release. Upgrade only after running the contract tests.
-  version: "1.14.11"
-  # Fixed per deployment; default 16, no adaptive fallback.
-  concurrency: 16
-  # `ocr` binary on PATH, or an absolute path
-  binary: "ocr"
-  # Per-file task timeout passed to `ocr review --timeout`
-  timeout_minutes: 15
-  # Review rounds: low | medium | high = 1 | 2 | 3 (unset = OCR default, medium).
-  # OCR's real per-task deadline is timeout_minutes x rounds and must stay under
-  # hard_timeout_minutes. For one round with a 30-minute deadline: effort low + timeout 30.
-  # effort: medium
-  # Hard kill after this many minutes (guard against hangs)
-  hard_timeout_minutes: 45
-  # Extra env vars for the OCR process (no secrets here)
-  extra_env: {}
-
-# Only used by the pi engine
 pi:
   # Soft time limit of each finding pass, and of checking one finding
   find_seconds: 240
   verify_seconds: 75
-  # Split the changed files among more agents (1-4)
+  # Groups the changed files are split into (1-4); each group gets three agents
   split: 1
   # Parameters that turn thinking off for the final write-up after a timeout.
   # The next entry is tried when a backend rejects one with HTTP 400.
@@ -56,12 +35,6 @@ pi:
 llm:
   url: "https://opencode.ai/zen/go/v1/chat/completions"
   model: "deepseek-v4-flash"
-  use_anthropic: false
-  # Optional: retry once with ChatGPT after the primary gateway exhausts 429 retries.
-  # auth_dir contains OCR's accounts.json + host.json; never put tokens in YAML.
-  # chatgpt_fallback:
-  #   auth_dir: "/data/chatgpt-auth"
-  #   model: "<account-visible-model>"  # omitted: use the account catalog default
 
 publication:
   deduplicate: true
@@ -70,8 +43,7 @@ publication:
   comment_batch_size: 50
 
 workers:
-  # Service-level concurrent PR jobs (NOT model concurrency; OCR concurrency is
-  # fixed by the `ocr.concurrency` value above.)
+  # Concurrent PR reviews; each makes about 3 x pi.split parallel model requests
   max_review_jobs: 2
   poll_interval_ms: 1000
   workspace_dir: "/tmp/swear-review"
@@ -132,4 +104,3 @@ repositories: {}
 # "OWNER/experimental-*":
 #   review:
 #     auto: false
-#     engine: pi

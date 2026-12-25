@@ -8,27 +8,18 @@ code, `config.yaml`, the SQLite database, and secrets separate.
 Every release must preserve these invariants:
 
 - Node.js 24 is available at runtime.
-- Git is at least 2.41 (required by OCR's partial-clone workflow).
-- The OCR version in the image, config, and contract fixtures agrees.
+- Git is at least 2.41 (partial clones).
 - GitHub App secrets never enter the image, repository, command line, or logs.
 - `/data` and the configured SQLite database survive application restarts.
 - A release is not complete until `/healthz`, `/readyz`, and the logs are checked.
 
-Each Gateway OCR review process receives one fresh UUID in both `X-Session-ID` and
-`x-opencode-session` through OCR's `OCR_LLM_EXTRA_HEADERS`. All requests and
-SDK retries in that review reuse it; separate reviews receive different IDs. Existing extra headers are
-preserved. `X-Session-ID` pins the review to a CLIProxyAPI upstream key; the
-gateway must preserve `x-opencode-session` when forwarding to OpenCode Go.
-Do not configure either header or `X-Session-Affinity` yourself: the runner
-rejects those overrides to prevent unrelated reviews sharing a fixed ID.
-
 ## Pi engine
 
-`review.engine: pi` runs every review as conversations inside the service
-process, so more parallel PRs cost little: on two cores, 16 PRs at once peaked at
-about 700 MB and averaged 0.2 cores. `workers.max_review_jobs` may therefore be
-much higher than with OCR, as long as the provider accepts about three parallel
-requests per PR.
+Reviews are conversations inside the service process, so parallel PRs cost
+little: on two cores, 16 PRs at once peaked at about 700 MB and averaged 0.2
+cores. The limit on `workers.max_review_jobs` is the provider, which must accept
+about three parallel requests per PR and `pi.split` group, plus one for each
+finding being checked.
 
 - Pi state lives in `<workers.workspace_dir>/pi-home`; the service user's own
   `~/.pi` is not read.
@@ -37,8 +28,8 @@ requests per PR.
 - Agents can only read, list and search files. Paths are resolved through
   symlinks first, and anything outside the PR checkout is refused.
 - Each conversation sends its own UUID as `x-opencode-session` and
-  `X-Session-ID`, and `swear-review` as its user agent.
-
+  `X-Session-ID`, and `swear-review` as its user agent. A gateway can use them to
+  keep a conversation on one upstream key.
 - `pi.no_thinking_params` must really turn thinking off, or a pass that runs out
   of time thinks until it is cut and gives no result. Backends differ: behind a
   gateway that spreads sessions over several providers, send the same request with
@@ -56,10 +47,14 @@ requests per PR.
 - Several API keys: let the gateway hold them. When a key runs out of quota in
   the middle of a review, CLIProxyAPI repeats the request with the next key and
   the conversation continues. After a dropped stream, or while every key is cooling
-  down, a pass waits 5, 20, then 60 seconds and continues while its time allows. When every key is exhausted, the review fails with
-  the provider's error; it never counts as reviewed.
+  down, a pass waits 5, 20, then 60 seconds and continues while its time allows.
+  When every key is exhausted, the review fails with the provider's error; it
+  never counts as reviewed.
 
-To go back to OCR, set `review.engine: ocr` and restart the service.
+Releases before the removal of Alibaba Open Code Review (OCR) also read `ocr`,
+`review.engine`, `llm.use_anthropic` and `llm.chatgpt_fallback`. These keys and
+`OCR_BIN` are now ignored and can be deleted. The last commit with OCR is
+`799cb33`; to roll back to it with Pi still active, keep `review.engine: pi`.
 
 ## Docker Compose (recommended)
 
@@ -104,7 +99,7 @@ curl -fsS http://127.0.0.1:3000/readyz
 docker compose logs --tail=100 swear-review
 ```
 
-The image build itself verifies Git and the pinned OCR release. The CI workflow
+The image build itself verifies Git and the search tools. The CI workflow
 runs the same image checks on every push and pull request.
 
 ### Rollback
@@ -219,81 +214,6 @@ once, then restart the service on **every** machine. Verify the file hash and
 health endpoint on every host; never assume a shared filesystem restarted a
 running process.
 
-## ChatGPT quota fallback
-
-DeepSeek stays primary. To enable the optional fallback, first sign in using
-OCR's [ChatGPT preview flow](https://github.com/alibaba/open-code-review/blob/v1.14.11/pages/src/content/docs/en/chatgpt-preview.md):
-
-```bash
-ocr auth login --provider chatgpt
-ocr auth status --provider chatgpt
-ocr llm models
-```
-
-Grant ChatGPT plan usage in the browser. If it is disabled, run
-`ocr auth login --provider chatgpt --enable-plan`. Login is interactive and does
-not support device codes. Available models and usage limits depend on the
-selected account; OCR does not automatically switch to API billing.
-
-Keep OCR's `accounts.json` and `host.json` in a service-owned directory outside
-the review workspace. The directory must be private (`0700`); both files must be
-regular service-owned files without group/other permissions (`0600`). On Oracle,
-use `/opt/swear-review/data/chatgpt-auth`. A self-hosted VM needs its own stable
-host ID; follow [OpenAI's VM guide](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)
-when transferring a registration. Do not copy the whole local HOME or save tokens
-in YAML, Git, review artifacts, or command arguments.
-
-Add this to the central service configuration after verifying the login:
-
-```yaml
-llm:
-  # Keep the existing DeepSeek url/model/use_anthropic values.
-  chatgpt_fallback:
-    auth_dir: /opt/swear-review/data/chatgpt-auth
-    # model: <account-visible-model>  # omitted: account catalog default
-```
-
-Omitting `chatgpt_fallback` disables it. Each review still starts with DeepSeek.
-Fallback runs once for the same immutable SHAs, with unchanged concurrency and
-the time remaining in the original hard deadline. It requires failed provider
-coverage and a structured OCR retry report where every failed logical request
-exhausted retries on HTTP 429. The gateway already tries its configured routes
-before returning aggregate 429; this can indicate exhausted quota or sustained
-rate limiting. OCR does not expose the provider error body, so these two causes
-cannot be distinguished. Generic provider errors, mixed non-429 failures,
-budget/config/parse errors, cancellation and timeout never trigger fallback.
-
-The final summary and stored run identify the model actually used. Findings from
-a partial primary review are retained and deduplicated against fallback
-findings. An incomplete or skipped fallback cannot turn selected primary files
-into a successful review. The fallback has its own isolated session HOME, with
-only its auth subtree linked to the persistent directory; OCR manages token
-rotation and locking there. Workspace cleanup leaves the auth store intact.
-
-## OCR upgrades
-
-OCR output is a versioned compatibility boundary. Do not upgrade only the global
-binary and leave the application pinned to an older contract.
-
-OCR 1.13.8 removed `ocr review --tools`, so the no-search tool set
-(`ocr.tools_file`) no longer exists and a config that still sets it fails at
-startup. Delete the key when deploying 1.13.8 or later. Large-PR protection now
-relies on OCR's own `file_read` result bounds and the token budget.
-
-1. Install the candidate OCR release in an isolated environment.
-2. Capture JSON for at least `complete`, `failed`, `partial`, `cancelled`, and
-   `skipped` runs.
-3. Add or update fixtures under `tests/fixtures/`.
-4. Update `src/review/ocr-adapter.ts` deliberately.
-5. Run the adapter tests, integration tests, typecheck, and production image
-   build.
-6. Update the OCR version in `Dockerfile`, `package.json`, and
-   `config.example.yaml` together.
-7. Deploy to a staging or E2E installation before production.
-
-A `skipped` result means OCR selected no reviewable files. It is a successful
-empty review, not an OCR infrastructure failure.
-
 ## GitHub App verification
 
 After deployment:
@@ -309,7 +229,7 @@ path. Then check that a test PR produces:
 - a Check Run;
 - a sticky summary comment;
 - inline comments when findings have valid positions;
-- a successful empty review for a docs-only diff.
+- a successful empty review for a lockfile-only diff.
 
 Do not use a production credential to test arbitrary untrusted repositories.
 Keep `security.auto_review_external_prs: false` unless the quota and prompt
@@ -322,12 +242,8 @@ injection risks are understood.
 | `/healthz` fails | service status, startup logs, port binding |
 | `/readyz` fails | database path, permissions, disk space |
 | `MISSING_CREDENTIAL` | `.env`/secret file exists, key name matches config |
-| OCR parse failure | OCR version, raw JSON fixture, adapter contract tests |
-| Partial OCR coverage | inspect `coverage.failures` in the structured `OCR review complete` log for each path, classification, and sanitized reason |
-| Pi review incomplete | `pi review pass gave no result` and `pi agent finished` log lines for the pass, its error, time and tokens |
-| Superseded review keeps consuming resources | deploy the process-group cancellation fix; verify the OCR wrapper and descendants exit together |
+| Review incomplete | `pi review pass gave no result` and `pi agent finished` log lines for the pass, its error, time and tokens |
 | No webhook jobs | public HTTPS URL, App events, HMAC secret, delivery logs |
-| Docs-only PR fails review | OCR output status should be `skipped`; deploy the current adapter |
 | Repeated/stale findings | check reviewed HEAD SHA and deduplication logs |
 
 Never fix a credential error by placing a real key in `config.yaml` or a GitHub

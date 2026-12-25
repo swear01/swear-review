@@ -8,6 +8,7 @@ import { Database } from './db/database.js';
 import { RealGitHubApi } from './github/app.js';
 import { WebhookVerifier } from './github/webhooks.js';
 import { Scheduler } from './review/scheduler.js';
+import { PI_ENGINE_VERSION } from './review/pi-engine.js';
 import { Worker } from './review/worker.js';
 import { buildServer } from './server.js';
 import type { ServiceContext } from './context.js';
@@ -17,7 +18,6 @@ async function main(): Promise<void> {
   const log = createLogger(env.logLevel);
   const metrics = new Metrics();
   const config = loadConfigFile(env.configPath);
-  if (env.ocrBinary) config.ocr.binary = env.ocrBinary;
   const db = new Database(env.databasePath);
   const github = new RealGitHubApi(env.githubAppId, env.githubAppPrivateKey, log);
 
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
 
   await server.listen({ port: env.port, host: '0.0.0.0' });
   log.info(
-    { port: env.port, config: env.configPath, db: env.databasePath, engine: config.review.engine, ocr: config.ocr.version, model: config.llm.model, concurrency: config.ocr.concurrency },
+    { port: env.port, config: env.configPath, db: env.databasePath, engine: PI_ENGINE_VERSION, model: config.llm.model, maxJobs: config.workers.max_review_jobs, split: config.pi.split },
     'Swear Review started',
   );
 

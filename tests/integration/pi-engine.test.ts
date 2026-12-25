@@ -52,8 +52,7 @@ afterEach(() => {
 });
 
 async function run(configure?: (config: AppConfig) => void, during?: (harness: ReturnType<typeof createHarness>) => Promise<void>) {
-  const config = FakeGitHubApi.config({ binary: '/nonexistent/ocr', workspaceDir: path.join(root, 'ws'), cloneTemplate: `file://${repo.bareDir}` });
-  config.review.engine = 'pi';
+  const config = FakeGitHubApi.config({ workspaceDir: path.join(root, 'ws'), cloneTemplate: `file://${repo.bareDir}` });
   config.llm.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`;
   configure?.(config);
   const github = new FakeGitHubApi();

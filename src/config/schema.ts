@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -6,9 +5,6 @@ import { z } from 'zod';
  * Target repositories never carry any configuration file.
  */
 
-const OCR_VERSION = '1.14.11';
-
-export const ReviewEngineSchema = z.enum(['ocr', 'pi']);
 export const GateModeSchema = z.enum(['off', 'check', 'managed']);
 export const GateStrategySchema = z.enum(['single', 'any']);
 
@@ -90,43 +86,9 @@ const ReviewConfigSchema = z
     auto: z.boolean().default(true),
     default_mode: z.enum(['full', 'incremental']).default('full'),
     review_drafts: z.boolean().default(false),
-    /** Review engine: Alibaba OCR, or Pi agents that read the checkout. */
-    engine: ReviewEngineSchema.default('ocr'),
     triggers: TriggerSchema.default({ ...TRIGGER_DEFAULTS }),
   })
-  .default({ auto: true, default_mode: 'full', review_drafts: false, engine: 'ocr', triggers: { ...TRIGGER_DEFAULTS } });
-
-/** `ocr review --effort` presets and their review rounds. */
-const OCR_EFFORT_ROUNDS = { low: 1, medium: 2, high: 3 } as const;
-export type OcrEffort = keyof typeof OCR_EFFORT_ROUNDS;
-
-const OcrConfigSchema = z
-  .object({
-    /** Pinned OCR release. Do not change without contract tests. */
-    version: z.string().default(OCR_VERSION),
-    /** Fixed OCR concurrency. No adaptive fallback. */
-    concurrency: z.number().int().min(1).default(16),
-    /** OCR binary name/path. Defaults to `ocr` on PATH. */
-    binary: z.string().default('ocr'),
-    /** Removed: OCR 1.13.8+ has no `--tools`. Fail loudly instead of silently ignoring it. */
-    tools_file: z.never({ error: 'ocr.tools_file was removed: OCR 1.13.8+ no longer supports --tools; delete the key' }).optional(),
-    /** Per-task timeout in minutes passed to `ocr review --timeout`. */
-    timeout_minutes: z.number().int().min(1).default(15),
-    /** Passed to `ocr review --effort`; unset = OCR default (medium). */
-    effort: z.enum(['low', 'medium', 'high']).optional(),
-    /** Overall process kill timeout in minutes (guard against hangs). */
-    hard_timeout_minutes: z.number().int().min(1).default(45),
-    /** Extra env vars passed to the OCR process (no secrets here). */
-    extra_env: z.record(z.string(), z.string()).default({}),
-  })
-  .superRefine((ocr, ctx) => {
-    // OCR's per-task deadline is --timeout x review rounds; at or past the hard kill, the whole job dies instead.
-    const deadline = ocr.timeout_minutes * OCR_EFFORT_ROUNDS[ocr.effort ?? 'medium'];
-    if (deadline >= ocr.hard_timeout_minutes) {
-      ctx.addIssue({ code: 'custom', path: ['hard_timeout_minutes'], message: `hard_timeout_minutes must exceed OCR's per-task deadline (timeout_minutes x review rounds = ${deadline})` });
-    }
-  })
-  .default({ version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} });
+  .default({ auto: true, default_mode: 'full', review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } });
 
 const RESERVED_REQUEST_KEYS = ['model', 'messages', 'tools', 'stream', 'max_tokens'];
 const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinking_params: [{ thinking: { type: 'disabled' } }] as Record<string, unknown>[] };
@@ -155,13 +117,8 @@ const LlmConfigSchema = z
   .object({
     url: z.string().default('https://opencode.ai/zen/go/v1/chat/completions'),
     model: z.string().default('deepseek-v4-flash'),
-    use_anthropic: z.boolean().default(false),
-    chatgpt_fallback: z.object({
-      auth_dir: z.string().refine((value) => path.isAbsolute(value), 'ChatGPT auth_dir must be an absolute path'),
-      model: z.string().trim().min(1).optional(),
-    }).optional(),
   })
-  .default({ url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash', use_anthropic: false });
+  .default({ url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash' });
 
 const PublicationConfigSchema = z
   .object({
@@ -229,7 +186,7 @@ const RepoOverrideSchema = z.object({
     integration_id: z.number().int().positive().optional(),
     providers: GateProvidersSchema.optional(),
   }).optional(),
-  review: z.object({ auto: z.boolean().optional(), engine: ReviewEngineSchema.optional() }).optional(),
+  review: z.object({ auto: z.boolean().optional() }).optional(),
 });
 
 const AppConfigSchema = z
@@ -241,7 +198,6 @@ const AppConfigSchema = z
       })
       .default({ name: 'Swear Review', check_name: 'Swear Review' }),
     review: ReviewConfigSchema,
-    ocr: OcrConfigSchema,
     pi: PiConfigSchema,
     llm: LlmConfigSchema,
     publication: PublicationConfigSchema,
@@ -251,9 +207,6 @@ const AppConfigSchema = z
     repositories: z.record(z.string(), RepoOverrideSchema).default({}),
   })
   .superRefine((config, ctx) => {
-    if (config.llm.use_anthropic && [config.review.engine, ...Object.values(config.repositories).map((r) => r.review?.engine)].includes('pi')) {
-      ctx.addIssue({ code: 'custom', path: ['llm', 'use_anthropic'], message: 'the pi engine needs a chat-completions endpoint; set use_anthropic to false' });
-    }
     for (const [pattern, override] of Object.entries(config.repositories)) {
       const gate = override.gate;
       if (!gate) continue;
@@ -272,10 +225,9 @@ const AppConfigSchema = z
   })
   .default(() => ({
     app: { name: 'Swear Review', check_name: 'Swear Review' },
-    review: { auto: true, default_mode: 'full' as const, review_drafts: false, engine: 'ocr' as const, triggers: { ...TRIGGER_DEFAULTS } },
-    ocr: { version: OCR_VERSION, concurrency: 16, binary: 'ocr', timeout_minutes: 15, hard_timeout_minutes: 45, extra_env: {} },
+    review: { auto: true, default_mode: 'full' as const, review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } },
     pi: structuredClone(PI_DEFAULTS),
-    llm: { url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash', use_anthropic: false },
+    llm: { url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash' },
     publication: { deduplicate: true, sticky_summary: true, comment_batch_size: 50 },
     workers: { max_review_jobs: 2, poll_interval_ms: 1000, workspace_dir: '/tmp/swear-review', clone_url_template: 'https://github.com/{owner}/{repo}.git', partial_clone: true },
     security: { auto_review_external_prs: false },

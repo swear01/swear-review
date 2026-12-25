@@ -1,8 +1,8 @@
 name: Docker verification
 
 # Builds the production Docker image from scratch and verifies:
-#   - Git >= 2.41 (OCR requirement, asserted in the Dockerfile AND here)
-#   - OCR 1.14.11 is installed
+#   - Git >= 2.41 (partial clones, asserted in the Dockerfile AND here)
+#   - ripgrep and fd are installed
 #   - the container boots with dummy config and /healthz + /readyz respond
 # Fails on any image/build/runtime problem.
 
@@ -54,39 +54,10 @@ jobs:
             exit 1
           fi
 
-      - name: Assert OCR 1.14.11
+      - name: Assert search tools
         run: |
-          set -euo pipefail
-          ov=$(docker run --rm --entrypoint ocr swear-review:ci version)
-          echo "ocr: $ov"
-          if echo "$ov" | grep -qE '(^|[^0-9])1\.14\.11([^0-9]|$)'; then
-            echo "PASS: OCR 1.14.11"
-          else
-            echo "FAIL: OCR version mismatch"
-            exit 1
-          fi
-
-      - name: Smoke-test OCR skipped path (docs-only diff)
-        run: |
-          set -euo pipefail
-          docker run --rm --entrypoint sh swear-review:ci -ec '
-            set -eu
-            mkdir -p /tmp/ocr-smoke && cd /tmp/ocr-smoke
-            git init -q
-            git config user.name CI
-            git config user.email ci@example.invalid
-            printf "first\n" > README.md
-            git add . && git commit -qm base
-            printf "second\n" > README.md
-            git add . && git commit -qm docs
-            OCR_NO_UPDATE=1 NO_COLOR=1 \
-              OCR_LLM_URL=http://127.0.0.1:9/v1/chat/completions \
-              OCR_LLM_TOKEN=ci-dummy OCR_LLM_MODEL=deepseek-flash \
-              ocr review --from HEAD~1 --to HEAD --repo "$PWD" \
-              --format json --audience agent > /tmp/ocr-result.json
-            grep -q "\"status\": \"skipped\"" /tmp/ocr-result.json
-            grep -q "\"ocr_version\": \"v1.14.11\"" /tmp/ocr-result.json
-          '
+          docker run --rm --entrypoint rg swear-review:ci --version
+          docker run --rm --entrypoint fdfind swear-review:ci --version
 
       - name: Smoke test /healthz and /readyz
         run: |

@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # Swear Review — GitHub-native AI code review bot
-#   Node.js 24 + Git >= 2.41 (Debian Trixie) + Alibaba Open Code Review v1.14.11
+#   Node.js 24 + Git >= 2.41 (Debian Trixie)
 
 FROM node:24-trixie-slim AS base
 
-# ripgrep and fd-find serve the Pi engine's search tools.
-# OCR requires Git >= 2.41. Trixie ships Git 2.47.x; assert at build time so an
+# ripgrep and fd-find serve the review agents' search tools.
+# Partial clones need a recent Git. Trixie ships Git 2.47.x; assert at build time so an
 # accidental base-image downgrade fails the build.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep fd-find \
@@ -18,13 +18,8 @@ RUN apt-get update \
   && if [ "$MAJOR" -gt 2 ] || { [ "$MAJOR" -eq 2 ] && [ "$MINOR" -ge 41 ]; }; then \
        echo "Git version OK: $(git --version)"; \
      else \
-       echo "ERROR: OCR requires Git >= 2.41; found $(git --version)"; exit 1; \
+       echo "ERROR: Swear Review requires Git >= 2.41; found $(git --version)"; exit 1; \
      fi
-
-# OCR is a native binary — install the pinned release globally and assert it.
-RUN npm install -g @alibaba-group/open-code-review@1.14.11 --no-audit --no-fund \
-  && ocr version 2>&1 | grep -qE '(^|[^0-9])1\.14\.11([^0-9]|$)' \
-  && echo "OCR version OK: $(ocr version 2>&1 | head -1)"
 
 WORKDIR /app
 

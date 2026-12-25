@@ -9,9 +9,7 @@ service even though the target repositories need no code changes.
 ## Supported versions
 
 Only the latest `main` revision and the currently deployed release are expected
-to receive security fixes. OCR versions are pinned separately and are upgraded
-only through the contract-test process described in
-[`docs/deployment.md`](docs/deployment.md).
+to receive security fixes.
 
 ## Reporting a vulnerability
 
@@ -36,8 +34,8 @@ Never commit or paste any of the following:
 
 Use `.env.example` and `config.example.yaml` only as templates. Keep the real
 values in a secret manager, an owner-only environment file, or an equivalent
-runtime secret store. The OCR child process receives only the LLM credential;
-it must never receive the GitHub App private key.
+runtime secret store. The review agents can only read, list and
+search files inside the checkout; they must never see the GitHub App private key.
 
 ## Deployment posture
 

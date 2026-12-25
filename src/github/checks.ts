@@ -61,17 +61,11 @@ export async function completeCheckRun(
   }
 }
 
-/** `OCR: 1.14.11`, or `Engine: Pi 1.10.0`. */
-export function engineLine(version: string, engine?: 'pi'): string {
-  return engine === 'pi' ? `Engine: ${version}` : `OCR: ${version}`;
-}
-
 /** Renders the check output text per spec §22. */
 export function renderCheckOutputText(input: {
   mode: string;
   model: string;
-  ocrVersion: string;
-  engine?: 'pi';
+  engine: string;
   findingsCount: number;
   durationSec: number;
   counts: Record<string, number>;
@@ -83,7 +77,7 @@ export function renderCheckOutputText(input: {
     '',
     `Mode: ${input.mode}`,
     `Model: ${input.model}`,
-    engineLine(input.ocrVersion, input.engine),
+    `Engine: ${input.engine}`,
     `Findings: ${input.findingsCount}`,
     `Duration: ${Math.round(input.durationSec)}s`,
     '',

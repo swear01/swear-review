@@ -1,10 +1,10 @@
 import { closeSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { Finding, OcrResult } from '../types.js';
+import type { Finding, ReviewResult } from '../types.js';
 import type { Logger } from '../util/logger.js';
 import { KNOWN_CATEGORIES } from '../config/schema.js';
-import { repositoryBackgroundFile } from './ocr-runner.js';
+import { repositoryBackgroundFile } from './background.js';
 import { PI_VERSION, type PiAgentInput, type PiAgentResult } from './pi-agent.js';
 import { readPullRequestDiff, splitFiles, type PullRequestDiff } from './pi-diff.js';
 
@@ -53,11 +53,11 @@ export interface PiEngineInput {
  * Reviews a pull request with Pi agents that read the checkout:
  * find (one agent per pass) → verify (one agent per finding) → merge duplicates.
  */
-export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
+export async function runPiReview(input: PiEngineInput): Promise<ReviewResult> {
   const started = Date.now();
   const diff = await readPullRequestDiff({ repoDir: input.repoDir, baseSha: input.baseSha, headSha: input.headSha, env: input.gitEnv, signal: input.signal });
-  const result = (status: string, extra: Partial<OcrResult>): OcrResult => ({
-    status, model: input.model, engine: 'pi', ocrVersion: PI_ENGINE_VERSION, comments: [], elapsedMs: Date.now() - started, ...extra,
+  const result = (status: ReviewResult['status'], extra: Partial<ReviewResult>): ReviewResult => ({
+    status, model: input.model, engine: PI_ENGINE_VERSION, comments: [], elapsedMs: Date.now() - started, ...extra,
   });
   if (diff.files.length === 0) return result('skipped', { message: 'Review skipped: the pull request changes only binary files or lockfiles.' });
 
@@ -139,12 +139,7 @@ export async function runPiReview(input: PiEngineInput): Promise<OcrResult> {
   return result(failures.length === 0 ? 'complete' : failures.length === passes.length ? 'failed' : 'partial', {
     comments,
     message: notes.join('\n') || undefined,
-    summary: { filesReviewed: diff.files.length, comments: comments.length },
-    coverage: {
-      selected: passes.length, completed: passes.length - failures.length, reused: 0, failed: failures.length, waived: 0,
-      failures: failures.map((f) => ({ path: f.name, classification: 'unknown' as const, reason: f.reason })),
-    },
-    toolCalls: undefined,
+    coverage: { selected: passes.length, completed: passes.length - failures.length, failed: failures.length },
   });
 }
 

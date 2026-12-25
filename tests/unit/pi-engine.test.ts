@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { blockedPath, type PiAgentInput, type PiAgentResult } from '../../src/review/pi-agent.js';
-import { mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
+import { PI_ENGINE_VERSION, mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
 import { createLogger } from '../../src/util/logger.js';
 import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
 
@@ -43,7 +43,7 @@ describe('runPiReview', () => {
       if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', why: 'src/main.ts:9' });
       return none;
     });
-    expect(await result).toMatchObject({ status: 'complete', engine: 'pi', comments: [{ path: 'src/main.ts', startLine: 9, title: 'Real {brace}', category: 'bug', severity: 'high' }] });
+    expect(await result).toMatchObject({ status: 'complete', engine: PI_ENGINE_VERSION, comments: [{ path: 'src/main.ts', startLine: 9, title: 'Real {brace}', category: 'bug', severity: 'high' }] });
   });
 
   it('keeps a finding when its verification fails or gives no verdict', async () => {

@@ -18,7 +18,7 @@ repository. It complements the local unit/integration suite.
 | Webhook URL | stable HTTPS `/webhooks` endpoint or temporary test tunnel |
 | Service | production Docker or systemd deployment |
 | LLM | configured OpenAI-compatible endpoint and model |
-| OCR | pinned release from `config.yaml` |
+| Engine | Pi version from `package.json` |
 | Test repository | private E2E repository owned by the operator |
 
 ## A. Installation and automatic review
@@ -28,7 +28,7 @@ repository. It complements the local unit/integration suite.
 | A1 | Install the GitHub App on a test account | Installation succeeds with intended repository selection |
 | A2 | Open a PR with a deliberately planted code bug | `pull_request.opened` enqueues a full review |
 | A3 | Wait for completion | Check Run is created and completed |
-| A4 | Inspect the OCR range | It covers merge-base → current HEAD |
+| A4 | Inspect the reviewed range | It covers merge-base → current HEAD |
 | A5 | Inspect findings | Inline comments use the correct file and line |
 | A6 | Inspect the summary | One sticky summary contains counts and status |
 
@@ -36,9 +36,9 @@ repository. It complements the local unit/integration suite.
 
 | # | Step | Expected result |
 | --- | --- | --- |
-| B1 | Inspect startup logs | Configured OCR version, model, and concurrency are visible |
-| B2 | Inspect the OCR manifest | Requested concurrency and model match `config.yaml` |
-| B3 | Inspect the Check Run | Model and OCR version are reported |
+| B1 | Inspect startup logs | Engine version, model, and job limit are visible |
+| B2 | Inspect the `pi agent finished` log lines | Three passes per `pi.split` group, one check per finding |
+| B3 | Inspect the Check Run | Model and engine version are reported |
 | B4 | Inspect provider traffic | The request reaches the configured endpoint; no key is logged |
 
 ## C. Re-push and deduplication
@@ -56,7 +56,7 @@ repository. It complements the local unit/integration suite.
 | --- | --- |
 | `/swear-review full` | Full PR review is enqueued for an authorized user |
 | `/swear-review incremental` | Reviews last-successful HEAD → current HEAD, or falls back to full |
-| `/swear-review status` | Reports current head, review, job, gate, OCR, and model state |
+| `/swear-review status` | Reports current head, review, job, gate, engine, and model state |
 | `/swear-review help` | Lists available commands |
 | Same commands from a read-only user | Command is denied and no model job is created |
 
@@ -79,37 +79,18 @@ Run the test repository through each mode:
 
 ## F. Failure and cleanup
 
-- Provider/OCR failure produces a failed Check Run when fail-closed is enabled.
+- Provider or review failure produces a failed Check Run when fail-closed is enabled.
 - Failed reviews do not publish fake findings or fake success.
 - A newer HEAD cannot receive comments from an older review.
 - `/readyz` reports the database state correctly.
 - Temporary checkout/workspace directories are removed after the job.
 - The private E2E repository remains private and contains no production secret.
 
-## G. OCR `skipped` status
+## G. Nothing to review
 
-**Executed 2026-08-16 after the OCR adapter fix.** A docs-only PR was created in
-the private E2E repository. OCR 1.9.0 returned:
-
-```json
-{
-  "status": "skipped",
-  "message": "Review skipped: no items were selected.",
-  "summary": { "files_reviewed": 0, "comments": 0 }
-}
-```
-
-Expected and observed result:
-
-- no adapter/schema failure;
-- zero findings and zero inline comments;
-- sticky summary includes the skip reason;
-- Check Run concludes `success`;
-- the run is recorded as a successful review.
-
-This case must remain covered by both the real fixture contract test and the
-pipeline integration test. It is common for documentation-only changes and
-should never block a PR as an infrastructure failure.
+Open a PR that changes only a lockfile: zero findings, the summary includes the
+skip reason, the Check Run concludes `success`, and the run is recorded as a
+successful review.
 
 ## Acceptance checklist
 
@@ -122,7 +103,7 @@ should never block a PR as an infrastructure failure.
 - [ ] Manual commands and permission denial work
 - [ ] All gate modes behave as configured
 - [ ] Any-provider gate passes with one successful provider and blocks with none
-- [ ] OCR failure is fail-closed
-- [ ] OCR `skipped` is an empty successful review
+- [ ] Review failure is fail-closed
+- [ ] A lockfile-only PR is an empty successful review
 - [ ] `/healthz`, `/readyz`, and structured logs are healthy
 - [ ] Temporary test data and tunnel processes are cleaned up

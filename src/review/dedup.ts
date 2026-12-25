@@ -85,7 +85,7 @@ export function fingerprintFinding(input: {
  *
  * Text similarity is intentionally NOT required: LLM prose varies between runs
  * for the same underlying issue, so (path, line range, category) overlap is the
- * reliable anti-spam signal — matching the OCR Action's own publication policy.
+ * reliable anti-spam signal.
  */
 export function isDuplicate(
   existing: PublishedCommentRow[],

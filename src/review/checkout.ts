@@ -115,8 +115,8 @@ export function cleanupWorkspace(workspaceDir: string): void {
  * GitHub's git smart-HTTP accepts `AUTHORIZATION: basic <base64(x-access-token:TOKEN)>`
  * (the GitHub Actions pattern); `Bearer` is rejected by git endpoints.
  *
- * Also returned to callers so the OCR process (and its git subprocesses, which
- * lazy-fetch blobs in a partial clone) inherits the same auth.
+ * Also returned to callers so that later git commands, which lazy-fetch blobs in
+ * a partial clone, use the same auth.
  */
 export function buildGitEnv(token: string): NodeJS.ProcessEnv {
   const basic = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
