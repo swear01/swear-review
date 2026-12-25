@@ -213,8 +213,7 @@ Your last message must be only JSON: {"findings":[{"path":"...","line":1,"severi
 /** The verifier's rating. "high" needs a verdict that rests on the repository, not on a model's memory of some tool or API. */
 function verifiedSeverity(finding: Finding, verdict: Verdict | undefined): string | undefined {
   const severity = verdict?.severity ?? finding.severity;
-  const proven = verdict !== undefined && verdict.proof !== 'outside';
-  return !proven && (severity === 'high' || severity === 'critical') ? 'medium' : severity;
+  return verdict?.proof !== 'repository' && (severity === 'high' || severity === 'critical') ? 'medium' : severity;
 }
 
 function verifyPrompt(finding: Finding, copies: Finding[], diffFile: string): string {

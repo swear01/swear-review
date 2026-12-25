@@ -97,14 +97,14 @@ describe('runPiReview', () => {
 
   it('publishes the severity of the verifier, and no "high" that rests on a fact from memory', async () => {
     const { result } = review((s, input) => {
-      if (s === 'logic') return JSON.stringify({ findings: [finding('Small'), finding('Memory'), finding('Proven', { severity: 'low' })] });
+      if (s === 'logic') return JSON.stringify({ findings: [finding('Small'), finding('Memory'), finding('Unstated'), finding('Proven', { severity: 'low' })] });
       if (s === 'verify') {
-        const [severity, proof] = input.prompt.includes('Small body') ? ['low', 'repository'] : input.prompt.includes('Memory body') ? ['high', 'outside'] : ['high', 'repository'];
+        const [severity, proof] = input.prompt.includes('Small body') ? ['low', 'repository'] : input.prompt.includes('Memory body') ? ['high', 'outside'] : input.prompt.includes('Unstated body') ? ['high', undefined] : ['high', 'repository'];
         return JSON.stringify({ verdict: 'keep', severity, proof, why: 'x' });
       }
       return s === 'merge' ? '{"groups":[]}' : none;
     });
-    expect((await result).comments.map((c) => [c.title, c.severity])).toEqual([['Small', 'low'], ['Memory', 'medium'], ['Proven', 'high']]);
+    expect((await result).comments.map((c) => [c.title, c.severity])).toEqual([['Small', 'low'], ['Memory', 'medium'], ['Unstated', 'medium'], ['Proven', 'high']]);
   });
 
   it('checks findings with the separate verifier and falls back to the main model', async () => {
