@@ -192,8 +192,9 @@ Three agents read the checkout in parallel for wrong results, state over time,
 and broken contracts. A separate agent then tries to refute each finding, and a
 last step merges duplicates.
 
-- A pass stops near `pi.find_seconds` and answers from its notes. A pass without
-  an answer is retried once; if that fails, the review is incomplete.
+- A pass stops near `pi.find_seconds` and answers from its notes. PRs under 400
+  changed lines get proportionally less, down to 110 seconds. A pass without an
+  answer is retried once; if that fails, the review is incomplete.
 - `pi.split: 2` to `4` divides the changed files into groups of similar size that
   each get their own three passes. Large PRs are read more closely, at the cost of
   more parallel model requests; a PR with one file stays at three passes.

@@ -21,7 +21,8 @@ review:
     ready_for_review: true
 
 pi:
-  # Soft time limit of each finding pass, and of checking one finding
+  # Soft time limit of each finding pass (scaled down to 110 s for PRs under 400
+  # changed lines), and of checking one finding
   find_seconds: 240
   verify_seconds: 75
   # Groups the changed files are split into (1-4); each group gets three agents

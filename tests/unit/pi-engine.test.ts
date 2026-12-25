@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { blockedPath, type PiAgentInput, type PiAgentResult } from '../../src/review/pi-agent.js';
-import { PI_ENGINE_VERSION, mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
+import { PI_ENGINE_VERSION, findSecondsFor, mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
 import { createLogger } from '../../src/util/logger.js';
 import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
 
@@ -35,6 +35,17 @@ function review(answer: (step: string, input: PiAgentInput) => string | Error, e
   return { result, calls };
 }
 const none = '{"findings":[]}';
+
+describe('findSecondsFor', () => {
+  const pr = (...changes: number[]) => ({ files: changes.map((n, i) => ({ path: `f${i}`, changes: n, binary: false })), omitted: [] as string[] });
+  it('gives small pull requests less time and large or unattached ones all of it', () => {
+    expect(findSecondsFor(pr(8), 240)).toBe(110);
+    expect(findSecondsFor(pr(200, 100), 240)).toBe(180);
+    expect(findSecondsFor(pr(5000), 240)).toBe(240);
+    expect(findSecondsFor({ ...pr(1), omitted: ['f0'] }, 240)).toBe(240);
+    expect(findSecondsFor(pr(8), 60)).toBe(60);
+  });
+});
 
 describe('runPiReview', () => {
   it('keeps confirmed findings and drops refuted ones', async () => {
