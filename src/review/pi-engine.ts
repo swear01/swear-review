@@ -289,12 +289,12 @@ export function groupDuplicates(findings: Finding[], answer: Record<string, unkn
   if (!parsed.success) return findings.map((finding) => [finding]);
   const rank = ({ category, severity }: Finding) =>
     (category && blockCategories.some((c) => c.toLowerCase() === category) ? 10 : 0) + (SEVERITY_RANK[severity ?? ''] ?? 0);
-  const copiesOf = new Map<Finding, Finding[]>();
-  const grouped = new Set<Finding>();
-  for (const group of parsed.data) {
-    const members = [...new Set(group)].map((id) => findings[id - 1]!).filter((finding) => !grouped.has(finding)).sort((a, b) => rank(b) - rank(a));
-    for (const finding of members) grouped.add(finding);
-    if (members.length > 0) copiesOf.set(members[0]!, members.slice(1));
+  let groups = findings.map((finding) => [finding]);
+  for (const ids of parsed.data) {
+    const named = new Set(ids.map((id) => findings[id - 1]!));
+    // Groups that share a finding describe the same defect, so they become one.
+    const touched = groups.filter((group) => group.some((finding) => named.has(finding)));
+    if (touched.length > 1) groups = groups.flatMap((group) => (group === touched[0] ? [touched.flat()] : touched.includes(group) ? [] : [group]));
   }
-  return findings.flatMap((finding) => (grouped.has(finding) && !copiesOf.has(finding) ? [] : [[finding, ...(copiesOf.get(finding) ?? [])]]));
+  return groups.map((group) => group.sort((x, y) => rank(y) - rank(x)));
 }

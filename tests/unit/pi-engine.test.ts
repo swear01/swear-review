@@ -178,6 +178,9 @@ describe('answer parsing', () => {
     expect(groupDuplicates(mixed, { groups: [[1, 2]] }, ['bug'])).toEqual([[mixed[1], mixed[0]]]);
     expect(groupDuplicates(mixed, { groups: [[1, 2]] }, ['performance'])).toEqual([[mixed[0], mixed[1]]]);
     expect(groupDuplicates(findings, { groups: [[1, 2], [2, 1]] }, ['bug'])).toEqual([findings]);
+    const three = [...findings, { path: 'c', message: '3' }];
+    expect(groupDuplicates(three, { groups: [[1, 2], [1, 3]] }, ['bug'])).toEqual([three]);
+    expect(groupDuplicates(three, { groups: [[3, 2]] }, ['bug'])).toEqual([[three[0]], [three[1], three[2]]]);
   });
 });
 

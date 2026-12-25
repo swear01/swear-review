@@ -100,7 +100,7 @@ const PiConfigSchema = z
     /** Soft time limit for checking one finding. */
     verify_seconds: z.number().int().min(20).max(600).default(PI_DEFAULTS.verify_seconds),
     /**
-     * Claude model that checks findings, for example `claude-haiku-5-5`, served by the Messages API at the
+     * Claude model with adaptive thinking that checks findings, for example `claude-haiku-5-5`, served by the Messages API at the
      * `llm.url` host with the same key. The main model checks them when this is unset, refuses or fails.
      */
     verify_model: z.string().startsWith('claude-').optional(),
