@@ -44,6 +44,11 @@ finding being checked.
       - { thinking: { type: disabled }, reasoning_effort: none }   # OpenRouter
   ```
 
+- `pi.verify_model: claude-haiku-5-5` needs a gateway that also serves
+  `/v1/messages`. In CLIProxyAPI, add an `api-keys.claude` entry per key and set
+  `cloak.mode: never` on it, or the gateway rewrites the system prompt. The model
+  must support adaptive thinking. In the log, `pi verification gave no verdict` with
+  `useVerifyModel: true` is a check that fell back to the main model.
 - Several API keys: let the gateway hold them. When a key runs out of quota in
   the middle of a review, CLIProxyAPI repeats the request with the next key and
   the conversation continues. After a dropped stream, or while every key is cooling

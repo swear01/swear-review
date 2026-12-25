@@ -306,7 +306,7 @@ export class Worker {
 
   private async reviewWithPi({ job, resolved, checkout, fromSha, token, signal, log }: ReviewRun): Promise<ReviewResult> {
     this.piRunner ??= PiAgentRunner.create(
-      { url: resolved.llm.url, model: resolved.llm.model, apiKey: this.ctx.opencodeKey, noThinkingParams: resolved.pi.no_thinking_params },
+      { url: resolved.llm.url, model: resolved.llm.model, apiKey: this.ctx.opencodeKey, noThinkingParams: resolved.pi.no_thinking_params, verifyModel: resolved.pi.verify_model },
       path.join(this.ctx.config.workers.workspace_dir, 'pi-home'),
     ).catch((err: unknown) => {
       this.piRunner = undefined;

@@ -11,9 +11,9 @@ Swear Review is deliberately a thin product layer:
 GitHub PR webhook
       │
       ▼
-queue → checkout → find → verify → merge duplicates
-                                      │
-              ┌────── GitHub API ◀────┘
+queue → checkout → find → merge duplicates → verify
+                                               │
+              ┌────── GitHub API ◀─────────────┘
               │
               ├─ inline review comments
               ├─ sticky summary comment
@@ -148,6 +148,7 @@ review:
 pi:
   find_seconds: 240     # soft time limit of each finding pass
   verify_seconds: 75    # soft time limit for checking one finding
+  # verify_model: claude-haiku-5-5   # optional separate model that checks findings
   split: 1              # 1-4 groups of files, three passes each
 
 publication:
@@ -189,13 +190,17 @@ repositories:
 ### How a review works
 
 Three agents read the checkout in parallel for wrong results, state over time,
-and broken contracts. A separate agent then tries to refute each finding, and a
-last step merges duplicates.
+and broken contracts. Reports of the same problem are then merged, and a separate
+agent tries to refute each problem and rates its severity.
 
 - A pass stops near `pi.find_seconds` and answers from its notes. PRs under 400
   changed lines get proportionally less, down to 110 seconds, unless a file is too
   large to attach. A pass without an answer is retried once; if that fails, the
   review is incomplete.
+- `pi.verify_model` names a Claude model for that check, served by the Messages API
+  of the `llm.url` gateway. The main model decides when it refuses or fails.
+- A finding that depends on how a tool, library or system behaves, with nothing in
+  the repository to show it, is published as `medium` at most.
 - `pi.split: 2` to `4` divides the changed files into groups of similar size that
   each get their own three passes. Large PRs are read more closely, at the cost of
   more parallel model requests; a PR with one file stays at three passes.

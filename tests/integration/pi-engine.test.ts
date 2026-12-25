@@ -9,7 +9,7 @@ import { FakeGitHubApi } from '../helpers/fake-github.js';
 import { createHarness, prEventPayload, waitFor } from '../helpers/harness.js';
 import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
 
-interface ModelRequest { headers: IncomingMessage['headers']; body: { messages: Array<{ role: string; content: unknown }>; max_tokens: number; reasoning_effort?: string; thinking?: { type: string } }; text: string }
+interface ModelRequest { url: string; headers: IncomingMessage['headers']; body: { messages: Array<{ role: string; content: unknown }>; max_tokens: number; reasoning_effort?: string; thinking?: { type: string } }; text: string }
 type Reply = { status: number } | { hang: true } | { drop: string } | { text?: string; thinking?: string; finish?: string; tool?: { name: string; args: unknown } };
 
 let repo: LocalRepo;
@@ -27,11 +27,22 @@ beforeEach(async () => {
     req.on('data', (chunk) => { raw += chunk; });
     req.on('end', () => {
       const body = JSON.parse(raw);
-      const request: ModelRequest = { headers: req.headers, body, text: JSON.stringify(body.messages) };
+      const request: ModelRequest = { url: req.url!.split('?')[0]!, headers: req.headers, body, text: JSON.stringify(body.messages) };
       requests.push(request);
       const r = reply(request);
       if ('status' in r) { res.writeHead(r.status, { 'content-type': 'application/json' }).end('{"error":{"message":"refused"}}'); return; }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
+      if (request.url === '/v1/messages') {
+        const event = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+        event('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+        event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+        event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'text' in r ? r.text : '' } });
+        event('content_block_stop', { index: 0 });
+        event('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
+        event('message_stop', {});
+        res.end();
+        return;
+      }
       const send = (delta: unknown, finish: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
       if ('hang' in r) { send({ role: 'assistant', reasoning_content: 'still thinking' }); return; }
       if ('drop' in r) { send({ role: 'assistant', reasoning_content: r.drop }); res.end('data: {"error":{"message":"unexpected EOF","type":"server_error"}}\n\n'); return; }
@@ -107,6 +118,22 @@ describe('Pi engine through the worker', () => {
     expect(new Set(requests.filter(isLogic).map((r) => r.headers['x-opencode-session'])).size).toBe(1);
     expect(requests.every((r) => r.headers['user-agent'] === 'swear-review' && r.headers['x-session-id'] === r.headers['x-opencode-session'])).toBe(true);
     expect(requests.every((r) => r.headers.authorization === 'Bearer test-opencode-key')).toBe(true);
+  }, 90_000);
+
+  it.each([200, 400])('checks findings with the Claude verifier, or the main model when it is refused (HTTP %i)', async (status) => {
+    reply = (r) => {
+      if (r.url === '/v1/messages') return status === 400 ? { status } : { text: '{"verdict":"keep","severity":"low","proof":"repository","why":"x"}' };
+      return { text: isVerify(r) ? '{"verdict":"keep","severity":"medium","proof":"repository","why":"x"}' : isLogic(r) ? findings : '{"findings":[]}' };
+    };
+    const { job, github } = await run((config) => { config.pi.verify_model = 'claude-x'; });
+    expect(job.status).toBe('completed');
+    const claude = requests.filter((r) => r.url === '/v1/messages');
+    expect(claude).toHaveLength(1);
+    expect(claude[0]!.body).toMatchObject({ model: 'claude-x', thinking: { type: 'adaptive' }, output_config: { effort: 'high' } });
+    expect(claude[0]!.headers).toMatchObject({ 'user-agent': 'swear-review', 'x-session-id': expect.any(String) });
+    expect(requests.filter((r) => r.url !== '/v1/messages' && isVerify(r))).toHaveLength(status === 400 ? 1 : 0);
+    const comments = github.callsTo('pulls.createReview').flatMap((c) => c.params.comments as Array<{ body: string }>);
+    expect(comments[0]!.body).toContain(status === 400 ? '_medium · bug_' : '_low · bug_');
   }, 90_000);
 
   it('continues from its notes when a step hits the token limit', async () => {

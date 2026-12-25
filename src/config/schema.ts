@@ -95,10 +95,15 @@ const PI_DEFAULTS = { find_seconds: 240, verify_seconds: 75, split: 1, no_thinki
 
 const PiConfigSchema = z
   .object({
-    /** Soft time limit of each finding pass from 400 changed lines on, scaled down to 110 s for smaller PRs whose diff is fully attached; a pass answers at most about two minutes later. */
+    /** Soft time limit of each finding pass from 400 changed lines on, scaled down to 110 s for smaller PRs whose diff is fully attached; a pass answers at most about two minutes later, and usually within 20% of the limit. */
     find_seconds: z.number().int().min(30).max(1800).default(PI_DEFAULTS.find_seconds),
     /** Soft time limit for checking one finding. */
     verify_seconds: z.number().int().min(20).max(600).default(PI_DEFAULTS.verify_seconds),
+    /**
+     * Claude model with adaptive thinking that checks findings, for example `claude-haiku-5-5`, served by the Messages API at the
+     * `llm.url` host with the same key. The main model checks them when this is unset, refuses or fails.
+     */
+    verify_model: z.string().startsWith('claude-').optional(),
     /** Groups the changed files are split into; each group gets its own three passes. */
     split: z.number().int().min(1).max(4).default(PI_DEFAULTS.split),
     /**

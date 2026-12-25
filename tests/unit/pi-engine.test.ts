@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { blockedPath, type PiAgentInput, type PiAgentResult } from '../../src/review/pi-agent.js';
-import { PI_ENGINE_VERSION, findSecondsFor, mergeDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
+import { PI_ENGINE_VERSION, findSecondsFor, groupDuplicates, parseFindings, parseJson, runPiReview } from '../../src/review/pi-engine.js';
 import { createLogger } from '../../src/util/logger.js';
 import { cleanupLocalRepo, createLocalRepo, type LocalRepo } from '../helpers/local-repo.js';
 
@@ -18,9 +18,10 @@ const finding = (title: string, extra: Record<string, unknown> = {}) => ({ path:
 const step = (prompt: string) => prompt.includes('### Finding') ? 'verify' : prompt.includes('Group the ones') ? 'merge'
   : prompt.includes('wrong results') ? 'logic' : prompt.includes('state over time') ? 'state' : 'contract';
 
-function review(answer: (step: string, input: PiAgentInput) => string | Error, extra: { split?: number; signal?: AbortSignal; baseSha?: string } = {}) {
+function review(answer: (step: string, input: PiAgentInput) => string | Error, extra: { split?: number; verifyModel?: string; signal?: AbortSignal; baseSha?: string } = {}) {
   const calls: Array<{ step: string; input: PiAgentInput }> = [];
   const runner = {
+    verifyModel: extra.verifyModel,
     async run(input: PiAgentInput): Promise<PiAgentResult> {
       calls.push({ step: step(input.prompt), input });
       const text = answer(step(input.prompt), input);
@@ -51,7 +52,7 @@ describe('runPiReview', () => {
   it('keeps confirmed findings and drops refuted ones', async () => {
     const { result } = review((s, input) => {
       if (s === 'logic') return `Here it is:\n\`\`\`json\n${JSON.stringify({ findings: [finding('Real {brace}'), finding('Wrong')] })}\n\`\`\``;
-      if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', why: 'src/main.ts:9' });
+      if (s === 'verify') return JSON.stringify({ verdict: input.prompt.includes('Wrong') ? 'drop' : 'keep', proof: 'repository', why: 'src/main.ts:9' });
       return none;
     });
     expect(await result).toMatchObject({ status: 'complete', engine: PI_ENGINE_VERSION, comments: [{ path: 'src/main.ts', startLine: 9, title: 'Real {brace}', category: 'bug', severity: 'high' }] });
@@ -63,7 +64,8 @@ describe('runPiReview', () => {
       if (s === 'verify') return input.prompt.includes('A body') ? new Error('gateway down') : 'I am not sure';
       return s === 'merge' ? '{"groups":[]}' : none;
     });
-    expect((await result).comments.map((c) => c.title)).toEqual(['A', 'B']);
+    // Nothing confirmed the claimed "high", so it is not published as such.
+    expect((await result).comments.map((c) => [c.title, c.severity])).toEqual([['A', 'medium'], ['B', 'medium']]);
   });
 
   it('retries a pass once with half the time and then succeeds', async () => {
@@ -80,14 +82,43 @@ describe('runPiReview', () => {
     expect((await all.result).status).toBe('failed');
   });
 
-  it('merges duplicates found by different passes', async () => {
-    const { result } = review((s) => {
+  it('gives a problem reported by several passes one verdict', async () => {
+    const { result, calls } = review((s) => {
       if (s === 'logic') return JSON.stringify({ findings: [finding('Low copy', { severity: 'low' })] });
       if (s === 'contract') return JSON.stringify({ findings: [finding('High copy')] });
       if (s === 'verify') return '{"verdict":"keep","why":"x"}';
       return s === 'merge' ? '{"groups":[[1,2]]}' : none;
     });
     expect((await result).comments.map((c) => c.title)).toEqual(['High copy']);
+    const checks = calls.filter((c) => c.step === 'verify').map((c) => c.input.prompt);
+    expect(checks).toHaveLength(1);
+    expect(checks[0]).toContain('Low copy body');
+  });
+
+  it('publishes the severity of the verifier, and no "high" that rests on a fact from memory', async () => {
+    const { result } = review((s, input) => {
+      if (s === 'logic') return JSON.stringify({ findings: [finding('Small'), finding('Memory'), finding('Unstated'), finding('Proven', { severity: 'low' })] });
+      if (s === 'verify') {
+        const [severity, proof] = input.prompt.includes('Small body') ? ['low', 'repository'] : input.prompt.includes('Memory body') ? ['high', 'outside'] : input.prompt.includes('Unstated body') ? ['high', undefined] : ['high', 'repository'];
+        return JSON.stringify({ verdict: 'keep', severity, proof, why: 'x' });
+      }
+      return s === 'merge' ? '{"groups":[]}' : none;
+    });
+    expect((await result).comments.map((c) => [c.title, c.severity])).toEqual([['Small', 'low'], ['Memory', 'medium'], ['Unstated', 'medium'], ['Proven', 'high']]);
+  });
+
+  it('checks findings with the separate verifier and falls back to the main model', async () => {
+    const { result, calls } = review((s, input) => {
+      if (s === 'logic') return JSON.stringify({ findings: [finding('Refused'), finding('Wrong')] });
+      if (s !== 'verify') return s === 'merge' ? '{"groups":[]}' : none;
+      if (input.prompt.includes('Refused body')) return input.useVerifyModel ? new Error('blocked') : '{"verdict":"keep","severity":"high","proof":"repository","why":"x"}';
+      return '{"verdict":"drop","why":"x"}';
+    }, { verifyModel: 'claude-x' });
+    expect((await result).comments.map((c) => c.title)).toEqual(['Refused']);
+    const used = (body: string) => calls.filter((c) => c.step === 'verify' && c.input.prompt.includes(body)).map((c) => c.input.useVerifyModel);
+    expect(used('Refused body')).toEqual([true, false]);
+    expect(used('Wrong body')).toEqual([true]);
+    expect(calls.filter((c) => c.step !== 'verify').every((c) => !c.input.useVerifyModel)).toBe(true);
   });
 
   it('ignores a background file that links out of the checkout', async () => {
@@ -138,14 +169,18 @@ describe('answer parsing', () => {
     expect(parseFindings('{"findings":[{"path":"./a.ts","line":"12","category":"odd","body":"b"}]}')).toMatchObject([{ path: 'a.ts', startLine: 12, category: 'bug' }]);
   });
 
-  it('ignores malformed duplicate groups', () => {
+  it('groups duplicates and ignores malformed groups', () => {
     const findings = [{ path: 'a', message: '1' }, { path: 'b', message: '2' }];
-    expect(mergeDuplicates(findings, { groups: [[1, 9]] }, ['bug'])).toEqual(findings);
-    expect(mergeDuplicates(findings, undefined, ['bug'])).toEqual(findings);
+    const apart = findings.map((f) => [f]);
+    expect(groupDuplicates(findings, { groups: [[1, 9]] }, ['bug'])).toEqual(apart);
+    expect(groupDuplicates(findings, undefined, ['bug'])).toEqual(apart);
     const mixed = [{ path: 'a', message: '1', category: 'performance', severity: 'high' }, { path: 'a', message: '2', category: 'bug', severity: 'low' }];
-    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['bug'])).toEqual([mixed[1]]);
-    expect(mergeDuplicates(mixed, { groups: [[1, 2]] }, ['performance'])).toEqual([mixed[0]]);
-    expect(mergeDuplicates(findings, { groups: [[1, 2], [2, 1]] }, ['bug'])).toEqual([findings[0]]);
+    expect(groupDuplicates(mixed, { groups: [[1, 2]] }, ['bug'])).toEqual([[mixed[1], mixed[0]]]);
+    expect(groupDuplicates(mixed, { groups: [[1, 2]] }, ['performance'])).toEqual([[mixed[0], mixed[1]]]);
+    expect(groupDuplicates(findings, { groups: [[1, 2], [2, 1]] }, ['bug'])).toEqual([findings]);
+    const three = [...findings, { path: 'c', message: '3' }];
+    expect(groupDuplicates(three, { groups: [[1, 2], [1, 3]] }, ['bug'])).toEqual([three]);
+    expect(groupDuplicates(three, { groups: [[3, 2]] }, ['bug'])).toEqual([[three[0]], [three[1], three[2]]]);
   });
 });
 
