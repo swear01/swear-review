@@ -37,7 +37,7 @@ const server = createServer((req, res) => {
       const tokens = { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
       const limit = /^limit-after-(\d+)$/.exec(mode);
       if (limit && ++prompts > Number(limit[1])) {
-        add({ type: 'assistant', content: [], retry: { attempt: 1, at: 1, error: { type: 'provider.go-active', message: 'OpenCode Go is active.', status: 429, response: { body: '{"error":{"type":"FreeLimitGoActiveError","message":"Free usage limit reached."}}' }, retryAfterMs: 3_600_000 } } });
+        add({ type: 'assistant', content: [], retry: { attempt: 1, at: 1, error: { type: 'provider.go-active', message: 'OpenCode Go is active.', status: 429, response: { body: '{"error":{"type":"FreeLimitGoActiveError","message":"Free usage limit reached."}}' } } } });
       } else if (mode === 'hang' && !body.text.includes('Time is up')) {
         add({ type: 'assistant', content: [{ type: 'reasoning', text: 'half a thought' }], tokens });
       } else {

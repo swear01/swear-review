@@ -73,11 +73,17 @@ model. The prompts, time limits, merging and checks are the same as with Pi, and
   checkout's own OpenCode configuration, plugins and `AGENTS.md` are not loaded.
   A checkout with a symlink that leaves it is reviewed through the gateway, because
   OpenCode's `grep` follows such links.
-- What is sent to a free model may be used to improve it. Private repositories,
-  and those whose visibility is unknown, always use the gateway.
-- An account allows about 200 requests and then rests for about an hour
-  (measured in December 2026; OpenCode does not publish the limit). PRs above
-  `opencode.max_changed_lines` go straight to the gateway.
+- Private repositories, and those whose visibility is unknown, always use the
+  gateway. OpenCode states that the provider of `deepseek-v4.1-flash-free` keeps
+  no data and does not train on it; for some other free models it states the
+  opposite, so check its [privacy section](https://opencode.ai/docs/console/models/#privacy)
+  before you change `opencode.model`.
+- An account allows about 200 requests a day (measured in December 2026; OpenCode
+  does not publish the limit). When they are used up, it rests until 00:05 UTC. PRs
+  above `opencode.max_changed_lines` go straight to the gateway.
+- The free model has a context of 200,000 tokens instead of 1,000,000, and OpenCode
+  summarizes longer conversations. Reviews with a prompt above 200,000 bytes use the
+  gateway, because the summary would replace the diff.
 - When the allowance ends or OpenCode fails during a review, the unfinished agents
   start again on the gateway keys, never on another account. The log says
   `free OpenCode model unavailable; the review continues on the gateway`, and

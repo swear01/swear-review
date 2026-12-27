@@ -20,14 +20,19 @@ const WRITE_UP_S = 75;
 const INTERRUPT_MS = 15_000;
 const LIMIT_ERROR = /FreeUsageLimitError|usage (limit|exceeded)/i;
 const NOTES_CHARS = 20_000;
-/** Used when OpenCode does not say when the free allowance returns. */
-const DEFAULT_LIMIT_MS = 60 * 60_000;
+/**
+ * The free model has a context of 200,000 tokens, and OpenCode summarizes the conversation from about
+ * 168,000. A longer prompt is summarized before the first step, which removes the attached diff. This
+ * size (at most about 70,000 tokens) leaves room to read the repository.
+ */
+const MAX_PROMPT_BYTES = 200_000;
 
-/** The free allowance of an account is used up until `until` (epoch ms). */
-export class FreeLimitError extends Error {
-  constructor(message: string, readonly until: number) {
-    super(message);
-  }
+/** The free allowance of an account is used up. */
+export class FreeLimitError extends Error {}
+
+export function assertPromptFits(prompt: string): void {
+  const bytes = Buffer.byteLength(prompt);
+  if (bytes > MAX_PROMPT_BYTES) throw new Error(`the prompt is too long for the free model: ${bytes} bytes`);
 }
 
 export interface OpenCodeOptions {
@@ -47,7 +52,6 @@ export interface OpenCodeOptions {
 interface ApiError {
   message: string;
   response?: { body: string };
-  retryAfterMs?: number;
 }
 interface Message {
   id: string;
@@ -202,7 +206,7 @@ export class OpenCodeServer {
       const last = newest?.id === before ? undefined : newest;
       const failure = last?.retry?.error ?? last?.error;
       if (failure && LIMIT_ERROR.test(`${failure.message} ${failure.response?.body ?? ''}`)) {
-        throw new FreeLimitError(failure.message.slice(0, 200), Date.now() + (failure.retryAfterMs ?? DEFAULT_LIMIT_MS));
+        throw new FreeLimitError(failure.message.slice(0, 200));
       }
       if (last?.type === 'idle') break;
       if (cutSince !== undefined) {

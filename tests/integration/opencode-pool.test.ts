@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '../../src/config/schema.js';
 import { OpenCodeServer, openCodeConfig, sandboxArgs, type OpenCodeOptions } from '../../src/review/opencode-agent.js';
-import { OPENCODE_ENGINE, OpenCodePool, type FreeJob } from '../../src/review/opencode-pool.js';
+import { nextReset, OPENCODE_ENGINE, OpenCodePool, type FreeJob } from '../../src/review/opencode-pool.js';
 import type { PiAgentInput, PiAgentResult } from '../../src/review/pi-agent.js';
 import { runPiReview } from '../../src/review/pi-engine.js';
 import { createLogger } from '../../src/util/logger.js';
@@ -65,6 +65,24 @@ describe('free OpenCode model', () => {
     await review(accounts.forJob(job({ prNumber: 2 }), pi, 'Pi x', log));
     expect(starts()).toHaveLength(1);
     expect((await review(accounts.forJob(job({ prNumber: 3 }), pi, 'Pi x', log))).engine).toBe(OPENCODE_ENGINE);
+  });
+
+  it('rests until shortly after the next midnight UTC', () => {
+    const iso = (now: string) => new Date(nextReset(Date.parse(now))).toISOString();
+    expect(iso('2026-12-27T18:12:00Z')).toBe('2026-12-28T00:05:00.000Z');
+    expect(iso('2026-12-28T00:00:00Z')).toBe('2026-12-29T00:05:00.000Z');
+  });
+
+  it('does not start OpenCode for a prompt that it would summarize', async () => {
+    const pi = gateway();
+    const accounts = pool(['ok']);
+    const runner = accounts.forJob(job(), pi, 'Pi x', log);
+    await runner.run({ prompt: '\u5b57'.repeat(70_000), repoDir: repo.dir, softSeconds: 5 });
+    runner.close();
+    expect(pi.run).toHaveBeenCalledOnce();
+    expect(starts()).toHaveLength(0);
+    // The account itself does not rest.
+    expect((await review(accounts.forJob(job(), pi, 'Pi x', log))).engine).toBe(OPENCODE_ENGINE);
   });
 
   it('uses the gateway when OpenCode does not start', async () => {
