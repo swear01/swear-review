@@ -1,5 +1,5 @@
 // Speaks the part of the OpenCode 2 server API that the service uses. The API key selects the behaviour:
-// ok | limit-after-<n> prompts | hang | crash
+// ok | limit-after-<n> prompts | hang | silent (never answers nor stops) | crash
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
@@ -30,6 +30,7 @@ const server = createServer((req, res) => {
     const add = (message) => log.unshift({ id: `msg_${++ids}`, time: { created: 1 }, ...message });
     const idle = (outcome) => add({ type: 'idle', outcome });
     if (action === 'model') { log.variant = body.model.variant; return json({}); }
+    if (mode === 'silent' && action !== 'message') return json({ data: {} });
     if (action === 'interrupt') { if (log[0]?.type !== 'idle') idle('interrupted'); return json({ interrupted: true }); }
     if (action === 'prompt') {
       add({ type: 'user', text: body.text });

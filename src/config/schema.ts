@@ -122,7 +122,7 @@ const OPENCODE_DEFAULTS = { enabled: false, binary: '/usr/local/bin/opencode', m
 
 const OpenCodeConfigSchema = z
   .object({
-    /** Lets OpenCode's free model review small public PRs before the `llm.url` keys are used. */
+    /** Lets OpenCode's free model review small public PRs before the `llm.url` keys are used. Not overridable per repository. */
     enabled: z.boolean().default(OPENCODE_DEFAULTS.enabled),
     /** Absolute path of the native OpenCode 2 executable, or of a link to it. */
     binary: z.string().startsWith('/').default(OPENCODE_DEFAULTS.binary),

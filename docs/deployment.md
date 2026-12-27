@@ -71,6 +71,8 @@ model. The prompts, time limits, merging and checks are the same as with Pi, and
   `opencode serve` (version 2, tested with 2.6.7) with only `read`, `grep` and
   `glob`. It runs in `bwrap` and sees the checkout, the diff and its own home; the
   checkout's own OpenCode configuration, plugins and `AGENTS.md` are not loaded.
+  A checkout with a symlink that leaves it is reviewed through the gateway, because
+  OpenCode's `grep` follows such links.
 - What is sent to a free model may be used to improve it. Private repositories,
   and those whose visibility is unknown, always use the gateway.
 - An account allows about 200 requests and then rests for about an hour

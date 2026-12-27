@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,25 @@ describe('free OpenCode model', () => {
     const pi = gateway();
     expect(await review(pool(['crash']).forJob(job(), pi, 'Pi x', log))).toMatchObject({ status: 'complete', engine: 'Pi x' });
   });
+
+  it.each([['/proc/self/environ', false], ['/etc', false], ['../../nowhere', false], ['src/main.ts', true]])('opens a checkout with a link to %s: %s', async (target, opened) => {
+    symlinkSync(target, path.join(repo.dir, 'link'));
+    execFileSync('git', ['add', 'link'], { cwd: repo.dir });
+    const pi = gateway();
+    const runner = pool(['ok']).forJob(job(), pi, 'Pi x', log);
+    await runner.run({ prompt: 'p', repoDir: repo.dir, softSeconds: 5 });
+    runner.close();
+    expect(starts()).toHaveLength(opened ? 1 : 0);
+    expect(pi.run).toHaveBeenCalledTimes(opened ? 0 : 1);
+  });
+
+  it('goes on with the gateway when the server never answers', async () => {
+    const pi = gateway();
+    const runner = pool(['silent']).forJob(job(), pi, 'Pi x', log);
+    await runner.run({ prompt: 'p', repoDir: repo.dir, softSeconds: 1 });
+    runner.close();
+    expect(pi.run).toHaveBeenCalledOnce();
+  }, 30_000);
 
   it('writes up the notes of a step that runs out of time, with thinking off', async () => {
     const server = await start({ binary, model: 'm', apiKey: 'hang', repoDir: repo.dir, homeDir: path.join(root, 'home'), extraFiles: [] });

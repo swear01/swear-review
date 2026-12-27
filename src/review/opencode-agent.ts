@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import type { PiAgentInput, PiAgentResult } from './pi-agent.js';
 
 const PROVIDER = 'opencode';
@@ -15,6 +16,8 @@ const CUT_AFTER_SHARE = 0.2;
 const MAX_CUT_AFTER_S = 45;
 const CLOSING_MARGIN_S = 10;
 const WRITE_UP_S = 75;
+/** An interrupted session must become idle within this time. */
+const INTERRUPT_MS = 15_000;
 const LIMIT_ERROR = /FreeUsageLimitError|usage (limit|exceeded)/i;
 const NOTES_CHARS = 20_000;
 /** Used when OpenCode does not say when the free allowance returns. */
@@ -51,7 +54,7 @@ interface Message {
   type: string;
   content?: Array<{ type: string; text?: string }>;
   finish?: string;
-  tokens?: { input: number; output: number; reasoning: number; cache: { read: number } };
+  tokens?: { input: number; output: number; reasoning: number; cache?: { read?: number } };
   error?: ApiError;
   /** Set while OpenCode waits before it repeats a failed request. */
   retry?: { error: ApiError };
@@ -85,8 +88,26 @@ export function openCodeConfig(model: string, extraFiles: string[], baseUrl?: st
 }
 
 /**
- * The checkout is untrusted and OpenCode follows symlinks, so the process only sees the system
- * libraries, its own binary and home, the checkout and the listed files.
+ * OpenCode's grep follows a link in the checkout even when its target may not be read directly. Such a
+ * link reached the account's key in `/proc/self/environ`, so a checkout with a link that leaves it, or
+ * that cannot be resolved here, is not opened.
+ */
+export async function assertNoOutsideLinks(repoDir: string, signal?: AbortSignal): Promise<void> {
+  const root = realpathSync(repoDir);
+  const { stdout } = await promisify(execFile)('git', ['ls-files', '-s', '-z'], { cwd: root, signal, maxBuffer: 256 * 1024 * 1024 });
+  for (const entry of stdout.split('\0')) {
+    if (!entry.startsWith('120000 ')) continue;
+    const link = entry.slice(entry.indexOf('\t') + 1);
+    let target: string | undefined;
+    try { target = realpathSync(path.join(root, link)); } catch { /* dangling here, but perhaps not in the sandbox */ }
+    if (target === undefined || !(target === root || target.startsWith(root + path.sep))) throw new Error(`the checkout has a link that leaves it: ${link}`);
+  }
+}
+
+/**
+ * The process only sees the system libraries, its own binary and home, the checkout and the listed
+ * files. OpenCode does not start without /proc, which shows its environment and so the account's key;
+ * the `external_directory` rule and `assertNoOutsideLinks` keep agents away from it.
  */
 export function sandboxArgs(options: Pick<OpenCodeOptions, 'binary' | 'repoDir' | 'homeDir' | 'extraFiles'>): string[] {
   const readOnly = ['/usr', options.binary, options.repoDir, ...options.extraFiles];
@@ -109,6 +130,7 @@ export class OpenCodeServer {
 
   static async start(options: OpenCodeOptions, signal?: AbortSignal): Promise<OpenCodeServer> {
     signal?.throwIfAborted();
+    await assertNoOutsideLinks(options.repoDir, signal);
     mkdirSync(options.homeDir, { recursive: true, mode: 0o700 });
     const real = { ...options, binary: realpathSync(options.binary), repoDir: realpathSync(options.repoDir), homeDir: realpathSync(options.homeDir), extraFiles: options.extraFiles.map((file) => realpathSync(file)) };
     const password = randomBytes(24).toString('hex');
@@ -173,21 +195,24 @@ export class OpenCodeServer {
     await this.call('POST', `${route}/model`, { model: { providerID: PROVIDER, id: this.model, variant } }, signal);
     const before = (await this.messages(session, 'limit=1&order=desc', signal)).data[0]?.id;
     await this.call('POST', `${route}/prompt`, { text }, signal);
-    let cut = false;
+    let cutSince: number | undefined;
     for (;;) {
       await sleep(POLL_MS, undefined, { signal });
-      const last = (await this.messages(session, 'limit=1&order=desc', signal)).data[0];
-      if (!last || last.id === before) continue;
-      const failure = last.retry?.error ?? last.error;
+      const newest = (await this.messages(session, 'limit=1&order=desc', signal)).data[0];
+      const last = newest?.id === before ? undefined : newest;
+      const failure = last?.retry?.error ?? last?.error;
       if (failure && LIMIT_ERROR.test(`${failure.message} ${failure.response?.body ?? ''}`)) {
         throw new FreeLimitError(failure.message.slice(0, 200), Date.now() + (failure.retryAfterMs ?? DEFAULT_LIMIT_MS));
       }
-      if (last.type === 'idle') break;
-      if (!cut && stopWhen(last.type === 'assistant' ? last.id : undefined)) {
-        cut = true;
+      if (last?.type === 'idle') break;
+      if (cutSince !== undefined) {
+        if (Date.now() - cutSince > INTERRUPT_MS) throw new Error('OpenCode did not stop when interrupted');
+      } else if (stopWhen(last?.type === 'assistant' ? last.id : undefined)) {
+        cutSince = Date.now();
         await this.call('POST', `${route}/interrupt`, undefined, signal);
       }
     }
+    const cut = cutSince !== undefined;
     const steps: Message[] = [];
     for (let query = 'limit=50&order=desc'; ;) {
       const page = await this.messages(session, query, signal);
@@ -208,7 +233,7 @@ export class OpenCodeServer {
       for (const { content = [], tokens } of steps) {
         result.turns++;
         result.toolCalls += content.filter((part) => part.type === 'tool').length;
-        result.inputTokens += (tokens?.input ?? 0) + (tokens?.cache.read ?? 0);
+        result.inputTokens += (tokens?.input ?? 0) + (tokens?.cache?.read ?? 0);
         result.outputTokens += (tokens?.output ?? 0) + (tokens?.reasoning ?? 0);
       }
       const last = steps.at(-1);
