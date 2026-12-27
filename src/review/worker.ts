@@ -4,7 +4,9 @@ import type { ServiceContext } from '../context.js';
 import type { JobRecord, ReviewResult } from '../types.js';
 import type { Logger } from '../util/logger.js';
 import { checkoutRepository, cleanupWorkspace, buildGitEnv, type CheckoutResult } from './checkout.js';
+import { OpenCodePool } from './opencode-pool.js';
 import { PiAgentRunner } from './pi-agent.js';
+import { readPullRequestDiff } from './pi-diff.js';
 import { PI_ENGINE_VERSION, runPiReview } from './pi-engine.js';
 import { publishReviewResult } from './publisher.js';
 import { computeGateDecision } from '../gate/policy.js';
@@ -43,8 +45,10 @@ export class Worker {
   private piRunner: Promise<PiAgentRunner> | undefined;
 
   private readonly review: ReviewFn;
+  private readonly openCode: OpenCodePool;
 
   constructor(private readonly ctx: ServiceContext, review?: ReviewFn) {
+    this.openCode = new OpenCodePool(ctx.config.opencode, ctx.opencodeFreeKeys ?? []);
     this.review = review ?? ((run) => this.reviewWithPi(run));
   }
 
@@ -312,21 +316,31 @@ export class Worker {
       this.piRunner = undefined;
       throw err;
     });
+    const pi = await this.piRunner;
+    const gitEnv = buildGitEnv(token);
+    const { files } = await readPullRequestDiff({ repoDir: checkout.repoDir, baseSha: fromSha, headSha: job.head_sha, env: gitEnv, signal });
+    const runner = this.openCode.forJob({
+      prNumber: job.pr_number,
+      isPublic: this.ctx.db.isPublicRepository(job.repo_owner, job.repo_name),
+      changedLines: files.reduce((sum, file) => sum + file.changes, 0),
+      homeDir: path.join(checkout.workspaceDir, 'opencode-home'),
+      repoDir: checkout.repoDir,
+    }, pi, PI_ENGINE_VERSION, log);
     return runPiReview({
-      runner: await this.piRunner,
+      runner,
       repoDir: checkout.repoDir,
       workspaceDir: checkout.workspaceDir,
       baseSha: fromSha,
       headSha: job.head_sha,
       model: resolved.llm.model,
-      gitEnv: buildGitEnv(token),
+      gitEnv,
       findSeconds: resolved.pi.find_seconds,
       verifySeconds: resolved.pi.verify_seconds,
       split: resolved.pi.split,
       blockCategories: resolved.gate.block_categories,
       signal,
       log,
-    });
+    }).finally(() => runner.close());
   }
 
   private async cancelJob(job: JobRecord, runId: number | null, checkRunId: number | null, ac: AbortController, reason: string, log: Logger): Promise<void> {

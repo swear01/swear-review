@@ -36,6 +36,18 @@ pi:
   no_thinking_params:
     - { thinking: { type: disabled } }
 
+# OpenCode's free model reviews small public PRs first; everything else, and any
+# review it cannot finish, uses the llm.url keys. Needs OPENCODE_FREE_KEYS, the
+# OpenCode 2 binary and bwrap; see docs/deployment.md.
+opencode:
+  enabled: false
+  binary: "/usr/local/bin/opencode"
+  model: "deepseek-v4.1-flash-free"
+  # Larger PRs would use up an account's allowance during the review
+  max_changed_lines: 500
+  # Concurrent servers, one per review, up to about 750 MB each
+  max_servers: 3
+
 llm:
   url: "https://opencode.ai/zen/go/v1/chat/completions"
   model: "deepseek-v4-flash"

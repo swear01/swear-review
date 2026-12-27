@@ -81,6 +81,12 @@ export class Database {
       .run(owner, name, installationId, isPrivate ? 1 : 0, defaultBranch ?? null, now, now);
   }
 
+  /** False for a repository that is private or not known. */
+  isPublicRepository(owner: string, name: string): boolean {
+    const row = this.db.prepare('SELECT private FROM repositories WHERE owner = ? AND name = ?').get(owner, name) as { private: number } | undefined;
+    return row?.private === 0;
+  }
+
   removeRepository(owner: string, name: string): void {
     this.db.prepare('DELETE FROM repositories WHERE owner = ? AND name = ?').run(owner, name);
   }

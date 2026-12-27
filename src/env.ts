@@ -7,6 +7,8 @@ export interface EnvConfig {
   githubAppPrivateKey: string;
   githubWebhookSecret: string;
   opencodeGoKey: string;
+  /** Accounts for OpenCode's free model; empty when it is not used. */
+  opencodeFreeKeys: string[];
   configPath: string;
   databasePath: string;
   logLevel: string;
@@ -42,6 +44,7 @@ export function loadEnv(): EnvConfig {
     githubAppPrivateKey,
     githubWebhookSecret: required('GITHUB_WEBHOOK_SECRET'),
     opencodeGoKey: required('OPENCODE_GO_KEY'),
+    opencodeFreeKeys: (process.env.OPENCODE_FREE_KEYS ?? '').split(',').map((key) => key.trim()).filter(Boolean),
     configPath: process.env.CONFIG_PATH || '/data/config.yaml',
     databasePath: process.env.DATABASE_PATH || '/data/swear-review.db',
     logLevel: process.env.LOG_LEVEL || 'info',

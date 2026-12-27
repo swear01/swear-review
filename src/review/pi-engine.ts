@@ -43,7 +43,7 @@ const CATEGORIES = new Set<string>(KNOWN_CATEGORIES);
 
 export interface PiEngineInput {
   /** `verifyModel` names the runner's separate model for checking findings, if it has one. */
-  runner: { run(input: PiAgentInput): Promise<PiAgentResult>; readonly verifyModel?: string };
+  runner: { run(input: PiAgentInput): Promise<PiAgentResult>; readonly verifyModel?: string; engine?(): string };
   repoDir: string;
   workspaceDir: string;
   baseSha: string;
@@ -68,7 +68,7 @@ export async function runPiReview(input: PiEngineInput): Promise<ReviewResult> {
   const started = Date.now();
   const diff = await readPullRequestDiff({ repoDir: input.repoDir, baseSha: input.baseSha, headSha: input.headSha, env: input.gitEnv, signal: input.signal });
   const result = (status: ReviewResult['status'], extra: Partial<ReviewResult>): ReviewResult => ({
-    status, model: input.model, engine: PI_ENGINE_VERSION, comments: [], elapsedMs: Date.now() - started, ...extra,
+    status, model: input.model, engine: input.runner.engine?.() ?? PI_ENGINE_VERSION, comments: [], elapsedMs: Date.now() - started, ...extra,
   });
   if (diff.files.length === 0) return result('skipped', { message: 'Review skipped: the pull request changes only binary files or lockfiles.' });
 

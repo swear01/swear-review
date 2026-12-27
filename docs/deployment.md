@@ -59,6 +59,34 @@ finding being checked.
   When every key is exhausted, the review fails with the provider's error; it
   never counts as reviewed.
 
+## Free OpenCode model
+
+With `opencode.enabled`, small public PRs are first reviewed by OpenCode's free
+model. The prompts, time limits, merging and checks are the same as with Pi, and
+`pi.verify_model` still checks findings through the gateway.
+
+- Set `OPENCODE_FREE_KEYS` to one or more Console keys, separated by commas.
+  A PR always uses the same account (PR number modulo the number of accounts).
+- Free models are only offered to OpenCode itself, so each such review runs one
+  `opencode serve` (version 2, tested with 2.6.7) with only `read`, `grep` and
+  `glob`. It runs in `bwrap` and sees the checkout, the diff and its own home; the
+  checkout's own OpenCode configuration, plugins and `AGENTS.md` are not loaded.
+  A checkout with a symlink that leaves it is reviewed through the gateway, because
+  OpenCode's `grep` follows such links.
+- What is sent to a free model may be used to improve it. Private repositories,
+  and those whose visibility is unknown, always use the gateway.
+- An account allows about 200 requests and then rests for about an hour
+  (measured in December 2026; OpenCode does not publish the limit). PRs above
+  `opencode.max_changed_lines` go straight to the gateway.
+- When the allowance ends or OpenCode fails during a review, the unfinished agents
+  start again on the gateway keys, never on another account. The log says
+  `free OpenCode model unavailable; the review continues on the gateway`, and
+  the summary's `Engine:` line names both.
+- A server needs 0.4 to 0.75 GB. `opencode.max_servers` limits how many run at
+  once; further reviews use the gateway.
+- The Docker image has neither OpenCode nor `bwrap`; this is for the systemd setup.
+- To turn it off, set `opencode.enabled: false` and restart the service.
+
 Releases before the removal of Alibaba Open Code Review (OCR) also read `ocr`,
 `review.engine`, `llm.use_anthropic` and `llm.chatgpt_fallback`. These keys and
 `OCR_BIN` are now ignored and can be deleted. The last commit with OCR is

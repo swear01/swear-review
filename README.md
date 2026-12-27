@@ -151,6 +151,11 @@ pi:
   # verify_model: claude-haiku-5-5   # optional separate model that checks findings
   split: 1              # 1-4 groups of files, three passes each
 
+opencode:
+  enabled: false        # OpenCode's free model first, for small public PRs
+  max_changed_lines: 500
+  max_servers: 3        # concurrent, up to about 750 MB each
+
 publication:
   deduplicate: true
   sticky_summary: true
@@ -204,6 +209,9 @@ agent tries to refute each problem and rates its severity.
 - `pi.split: 2` to `4` divides the changed files into groups of similar size that
   each get their own three passes. Large PRs are read more closely, at the cost of
   more parallel model requests; a PR with one file stays at three passes.
+- `opencode.enabled` lets OpenCode's free model review small public PRs before the
+  `llm.url` keys are used. When it stops, the same review continues on those keys;
+  see [deployment](docs/deployment.md#free-opencode-model).
 - Binaries and lockfiles are not reviewed. The largest files beyond 800,000 diff
   characters are read by the agents instead of attached; the summary names both.
 
