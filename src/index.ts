@@ -28,6 +28,7 @@ async function main(): Promise<void> {
     metrics,
     github,
     opencodeKey: env.opencodeGoKey,
+    opencodeFreeKeys: env.opencodeFreeKeys,
     worker: null,
   };
 
@@ -41,7 +42,7 @@ async function main(): Promise<void> {
 
   await server.listen({ port: env.port, host: '0.0.0.0' });
   log.info(
-    { port: env.port, config: env.configPath, db: env.databasePath, engine: PI_ENGINE_VERSION, model: config.llm.model, maxJobs: config.workers.max_review_jobs, split: config.pi.split },
+    { port: env.port, config: env.configPath, db: env.databasePath, engine: PI_ENGINE_VERSION, model: config.llm.model, maxJobs: config.workers.max_review_jobs, split: config.pi.split, freeModel: config.opencode.enabled ? env.opencodeFreeKeys.length : 0 },
     'Swear Review started',
   );
 

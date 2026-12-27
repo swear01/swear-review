@@ -61,6 +61,8 @@ export interface PiAgentInput {
 
 export interface PiAgentResult {
   text: string;
+  /** What answered, when it was not the Pi runner. */
+  engine?: string;
   /** Last provider or session error, when there was one. */
   error?: string;
   /** How often the conversation continued after a provider error. */

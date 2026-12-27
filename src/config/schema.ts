@@ -118,6 +118,22 @@ const PiConfigSchema = z
   })
   .default(() => structuredClone(PI_DEFAULTS));
 
+const OPENCODE_DEFAULTS = { enabled: false, binary: '/usr/local/bin/opencode', model: 'deepseek-v4.1-flash-free', max_changed_lines: 500, max_servers: 3 };
+
+const OpenCodeConfigSchema = z
+  .object({
+    /** Lets OpenCode's free model review small public PRs before the `llm.url` keys are used. */
+    enabled: z.boolean().default(OPENCODE_DEFAULTS.enabled),
+    /** Absolute path of the native OpenCode 2 executable, or of a link to it. */
+    binary: z.string().startsWith('/').default(OPENCODE_DEFAULTS.binary),
+    model: z.string().min(1).default(OPENCODE_DEFAULTS.model),
+    /** Larger PRs would use up the free allowance of an account in the middle of the review. */
+    max_changed_lines: z.number().int().min(1).default(OPENCODE_DEFAULTS.max_changed_lines),
+    /** Each job on the free model runs one server of up to about 750 MB. */
+    max_servers: z.number().int().min(1).default(OPENCODE_DEFAULTS.max_servers),
+  })
+  .default(() => ({ ...OPENCODE_DEFAULTS }));
+
 const LlmConfigSchema = z
   .object({
     url: z.string().default('https://opencode.ai/zen/go/v1/chat/completions'),
@@ -204,6 +220,7 @@ const AppConfigSchema = z
       .default({ name: 'Swear Review', check_name: 'Swear Review' }),
     review: ReviewConfigSchema,
     pi: PiConfigSchema,
+    opencode: OpenCodeConfigSchema,
     llm: LlmConfigSchema,
     publication: PublicationConfigSchema,
     workers: WorkersConfigSchema,
@@ -232,6 +249,7 @@ const AppConfigSchema = z
     app: { name: 'Swear Review', check_name: 'Swear Review' },
     review: { auto: true, default_mode: 'full' as const, review_drafts: false, triggers: { ...TRIGGER_DEFAULTS } },
     pi: structuredClone(PI_DEFAULTS),
+    opencode: { ...OPENCODE_DEFAULTS },
     llm: { url: 'https://opencode.ai/zen/go/v1/chat/completions', model: 'deepseek-v4-flash' },
     publication: { deduplicate: true, sticky_summary: true, comment_batch_size: 50 },
     workers: { max_review_jobs: 2, poll_interval_ms: 1000, workspace_dir: '/tmp/swear-review', clone_url_template: 'https://github.com/{owner}/{repo}.git', partial_clone: true },

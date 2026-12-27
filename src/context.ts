@@ -14,5 +14,7 @@ export interface ServiceContext {
   github: GitHubApi;
   /** OpenCode Go key — lives only in server env. */
   opencodeKey: string;
+  /** Accounts for OpenCode's free model — live only in server env. */
+  opencodeFreeKeys?: string[];
   worker: Worker | null;
 }
