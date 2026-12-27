@@ -30,6 +30,9 @@ finding being checked.
 - Each conversation sends its own UUID as `x-opencode-session` and
   `X-Session-ID`, and `swear-review` as its user agent. A gateway can use them to
   keep a conversation on one upstream key.
+- `HTTP-Referer` and `X-OpenRouter-Title` name the app in OpenRouter's rankings. A
+  gateway in between must forward both, or the usage is listed as Unknown.
+  `X-OpenRouter-App-Visibility: hidden` keeps the app out of the public rankings.
 - `pi.no_thinking_params` must really turn thinking off, or a pass that runs out
   of time thinks until it is cut and gives no result. Backends differ: behind a
   gateway that spreads sessions over several providers, send the same request with
