@@ -117,6 +117,7 @@ describe('Pi engine through the worker', () => {
     expect(sessions.size).toBe(4); // three passes and one verification
     expect(new Set(requests.filter(isLogic).map((r) => r.headers['x-opencode-session'])).size).toBe(1);
     expect(requests.every((r) => r.headers['user-agent'] === 'swear-review' && r.headers['x-session-id'] === r.headers['x-opencode-session'])).toBe(true);
+    expect(requests.every((r) => r.headers['http-referer'] === 'https://github.com/swear01/swear-review' && r.headers['x-openrouter-title'] === 'Swear Review' && r.headers['x-openrouter-app-visibility'] === 'hidden')).toBe(true);
     expect(requests.every((r) => r.headers.authorization === 'Bearer test-opencode-key')).toBe(true);
   }, 90_000);
 

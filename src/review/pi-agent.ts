@@ -250,6 +250,10 @@ function timeLimit(input: PiAgentInput, elapsed: () => number, limits: Limits) {
       event.headers['User-Agent'] = 'swear-review';
       event.headers['x-opencode-session'] = sessionId;
       event.headers['X-Session-ID'] = sessionId;
+      // OpenRouter names the app by these, not by the user agent.
+      event.headers['HTTP-Referer'] = 'https://github.com/swear01/swear-review';
+      event.headers['X-OpenRouter-Title'] = 'Swear Review';
+      event.headers['X-OpenRouter-App-Visibility'] = 'hidden';
     });
     pi.on('before_provider_request', (event) => {
       const payload = { ...(event.payload as Record<string, unknown>) };
