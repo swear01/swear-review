@@ -1,9 +1,19 @@
 import type { AppConfig } from '../config/schema.js';
 import type { Logger } from '../util/logger.js';
-import { FreeLimitError, OpenCodeServer } from './opencode-agent.js';
+import { assertPromptFits, FreeLimitError, OpenCodeServer } from './opencode-agent.js';
 import type { PiAgentInput, PiAgentResult } from './pi-agent.js';
 
 export const OPENCODE_ENGINE = 'OpenCode (free model)';
+const DAY_MS = 24 * 60 * 60_000;
+const RETRY_AT_MS = 90 * 60_000;
+
+/**
+ * The allowance is daily. One account had it back at 00:06 UTC, another only between 00:13 and 01:20, so
+ * a refused account rests until 01:30. OpenCode's own `Retry-After` always says about an hour.
+ */
+export function nextReset(now: number): number {
+  return (Math.floor((now - RETRY_AT_MS) / DAY_MS) + 1) * DAY_MS + RETRY_AT_MS;
+}
 
 interface Runner {
   run(input: PiAgentInput): Promise<PiAgentResult>;
@@ -18,7 +28,7 @@ export interface JobRunner extends Runner {
 
 export interface FreeJob {
   prNumber: number;
-  /** The free model's terms allow training on what it gets, so private code never goes there. */
+  /** Private code stays on the gateway keys. */
   isPublic: boolean;
   changedLines: number;
   homeDir: string;
@@ -29,7 +39,7 @@ export interface FreeJob {
  * Puts OpenCode's free model in front of the gateway keys. A pull request always uses the same
  * account, chosen by its number. When that account's free allowance is used up or OpenCode fails, the
  * job goes on with the gateway keys, never with the other account, and the account rests until the
- * allowance returns.
+ * next daily reset. A restart forgets this, which costs one refused request per account.
  */
 export class OpenCodePool {
   private readonly restsUntil = new Map<number, number>();
@@ -71,6 +81,7 @@ export class OpenCodePool {
         if (free && !input.useVerifyModel) {
           running++;
           try {
+            assertPromptFits(input.prompt);
             server ??= this.start({
               binary: this.config.binary, model: this.config.model, apiKey: this.keys[account]!,
               repoDir: job.repoDir, homeDir: job.homeDir, extraFiles: input.extraFiles ?? [],
@@ -81,8 +92,8 @@ export class OpenCodePool {
             return { ...result, engine: OPENCODE_ENGINE };
           } catch (err) {
             input.signal?.throwIfAborted();
-            const until = err instanceof FreeLimitError ? err.until : undefined;
-            if (until !== undefined) this.restsUntil.set(account, Math.max(until, this.restsUntil.get(account) ?? 0));
+            const until = err instanceof FreeLimitError ? nextReset(Date.now()) : undefined;
+            if (until !== undefined) this.restsUntil.set(account, until);
             if (free) log.warn({ account: account + 1, reason: (err as Error).message.slice(0, 300), until: until && new Date(until).toISOString() }, 'free OpenCode model unavailable; the review continues on the gateway');
             free = false;
           } finally {
