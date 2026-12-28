@@ -5,11 +5,14 @@ import type { PiAgentInput, PiAgentResult } from './pi-agent.js';
 
 export const OPENCODE_ENGINE = 'OpenCode (free model)';
 const DAY_MS = 24 * 60 * 60_000;
-const AFTER_RESET_MS = 5 * 60_000;
+const RETRY_AT_MS = 90 * 60_000;
 
-/** The allowance is daily and returns at 00:00 UTC. OpenCode's own `Retry-After` always says about an hour. */
+/**
+ * The allowance is daily. One account had it back at 00:06 UTC, another only between 00:13 and 01:20, so
+ * a refused account rests until 01:30. OpenCode's own `Retry-After` always says about an hour.
+ */
 export function nextReset(now: number): number {
-  return (Math.floor(now / DAY_MS) + 1) * DAY_MS + AFTER_RESET_MS;
+  return (Math.floor((now - RETRY_AT_MS) / DAY_MS) + 1) * DAY_MS + RETRY_AT_MS;
 }
 
 interface Runner {

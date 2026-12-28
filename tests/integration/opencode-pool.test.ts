@@ -67,10 +67,12 @@ describe('free OpenCode model', () => {
     expect((await review(accounts.forJob(job({ prNumber: 3 }), pi, 'Pi x', log))).engine).toBe(OPENCODE_ENGINE);
   });
 
-  it('rests until shortly after the next midnight UTC', () => {
+  it('rests until the next 01:30 UTC', () => {
     const iso = (now: string) => new Date(nextReset(Date.parse(now))).toISOString();
-    expect(iso('2026-12-27T18:12:00Z')).toBe('2026-12-28T00:05:00.000Z');
-    expect(iso('2026-12-28T00:00:00Z')).toBe('2026-12-29T00:05:00.000Z');
+    expect(iso('2026-12-27T18:12:00Z')).toBe('2026-12-28T01:30:00.000Z');
+    // The allowance can return late, so a refusal just after midnight does not cost the whole day.
+    expect(iso('2026-12-28T00:06:00Z')).toBe('2026-12-28T01:30:00.000Z');
+    expect(iso('2026-12-28T01:30:00Z')).toBe('2026-12-29T01:30:00.000Z');
   });
 
   it('does not start OpenCode for a prompt that it would summarize', async () => {

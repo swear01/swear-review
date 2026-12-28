@@ -79,7 +79,7 @@ model. The prompts, time limits, merging and checks are the same as with Pi, and
   opposite, so check its [privacy section](https://opencode.ai/docs/console/models/#privacy)
   before you change `opencode.model`.
 - An account allows about 200 requests a day (measured in December 2026; OpenCode
-  does not publish the limit). When they are used up, it rests until 00:05 UTC. PRs
+  does not publish the limit). When they are used up, it rests until 01:30 UTC. PRs
   above `opencode.max_changed_lines` go straight to the gateway.
 - The free model has a context of 200,000 tokens instead of 1,000,000, and OpenCode
   summarizes longer conversations. Reviews with a prompt above 200,000 bytes use the
